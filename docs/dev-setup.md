@@ -1,0 +1,119 @@
+# Ambiente de desenvolvimento
+
+Passo a passo para subir o banco, aplicar as migrations, rodar a `iam-api` e abrir o Drizzle Studio.
+
+## Pré-requisitos
+
+- Node (versão do `.nvmrc`) e pnpm
+- Docker Desktop em execução
+- Dependências instaladas: `pnpm install` na raiz
+
+## Variáveis de ambiente
+
+| Arquivo | Variáveis |
+| --- | --- |
+| `.env` (raiz) | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `IAM_OWNER_PASSWORD`, `IAM_APP_PASSWORD` |
+| `apps/iam-api/.env` | `NODE_ENV`, `PORT`, `DATABASE_URL`, `DATABASE_MIGRATION_URL` |
+
+Use o `.env.example` da raiz como modelo.
+
+As senhas aparecem em dois lugares e precisam ser iguais:
+
+- `IAM_OWNER_PASSWORD` (raiz) e a senha em `DATABASE_MIGRATION_URL` (`iam_owner`)
+- `IAM_APP_PASSWORD` (raiz) e a senha em `DATABASE_URL` (`iam_app`)
+
+O `docker compose` sobe apenas o Postgres. A `iam-api` roda direto na máquina, com `pnpm dev`, e conecta no banco via `localhost`.
+
+## Primeira vez (ou depois de recriar o volume)
+
+```powershell
+# 1. Na raiz: sobe só o Postgres (o init.sh cria as roles e o schema iam)
+pnpm db:up
+
+# 2. Em apps/iam-api: aplica as migrations
+cd apps/iam-api
+pnpm db:migrate
+
+# 3. Na raiz: sobe tudo
+pnpm start:all
+```
+
+O `db:migrate` só precisa do Postgres no ar. Pode rodar com o `start:all` já em execução, em outro terminal, sem reiniciar a API.
+
+## Dia a dia
+
+Os dados ficam no volume do Docker e sobrevivem a reinícios. Não precisa migrar de novo.
+
+```powershell
+# Na raiz: sobe o Postgres e todas as apps (docker compose + turbo run dev)
+pnpm start:all    # iam-api em http://localhost:3001
+
+# Opcional, em outro terminal, em apps/iam-api: Drizzle Studio
+pnpm db:studio    # https://local.drizzle.studio
+```
+
+Alternativa, para subir só uma app:
+
+```powershell
+# Na raiz
+docker compose up -d --wait
+
+# Em apps/iam-api
+cd apps/iam-api
+pnpm dev
+```
+
+Rode o `pnpm db:migrate` só quando:
+
+- recriar o volume (`docker compose down -v`), porque o banco volta vazio;
+- aparecer uma migration nova, sua (depois do `db:generate`) ou de um `git pull`.
+
+O `db:migrate` é idempotente: aplica só o que ainda não está em `iam.__drizzle_migrations`. Rodar sem migration nova não faz nada.
+
+Notas:
+
+- O Studio não depende da API. Só precisa do Postgres e do `db:migrate`.
+- O Studio conecta como `iam_owner` (`DATABASE_MIGRATION_URL`). A API conecta como `iam_app` (`DATABASE_URL`).
+- Alguns navegadores (Brave, Safari) bloqueiam `local.drizzle.studio` por acessar localhost. Se a página não abrir, libere o acesso ou use outro navegador.
+
+## Roles e permissões
+
+Criadas pelo `docker/postgres/init.sh`:
+
+| Role | Uso | Permissões |
+| --- | --- | --- |
+| `iam_owner` | migrations e Studio | dono do schema `iam`; pode criar schemas no banco (`CREATE` no database); sem acesso ao `public` |
+| `iam_app` | runtime da API | `SELECT/INSERT/UPDATE/DELETE` nas tabelas de `iam` e `USAGE/SELECT` nas sequences, via default privileges; não cria nem apaga tabelas |
+
+O `init.sh` só roda na primeira inicialização do volume. Mudou o `init.sh` ou alguma senha das roles? Recrie o volume (apaga os dados):
+
+```powershell
+docker compose down -v
+docker compose up -d --wait
+cd apps/iam-api
+pnpm db:migrate
+```
+
+## Migrations (Drizzle)
+
+Os schemas ficam em `src/modules/**/*.schema.ts`. As migrations geradas ficam em `apps/iam-api/drizzle/`.
+
+```powershell
+# Em apps/iam-api, depois de alterar um *.schema.ts
+pnpm db:generate    # gera o SQL em drizzle/
+pnpm db:migrate     # aplica no banco
+```
+
+- Revise o SQL gerado antes de aplicar.
+- O schema `iam` é criado pelo `init.sh`. Se o drizzle-kit gerar um `CREATE SCHEMA "iam"` em uma migration, remova essa linha.
+- O controle de migrations fica em `iam.__drizzle_migrations`.
+
+## Problemas comuns
+
+| Sintoma | Causa provável |
+| --- | --- |
+| `failed to connect to the docker API` | Docker Desktop não está rodando |
+| `permission denied for database` no `db:migrate` | Volume criado antes do `GRANT CREATE ON DATABASE`: recrie o volume |
+| `password authentication failed` | Senha do `.env` diferente da usada ao criar o volume: acerte as senhas e recrie o volume |
+| Studio não mostra `iam.users` | O `db:migrate` ainda não rodou |
+| `Invalid environment variables` ao subir a API | Falta variável em `apps/iam-api/.env` (veja `env.schema.ts`) |

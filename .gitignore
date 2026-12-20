@@ -1,0 +1,35 @@
+# Planos locais
+.plans/
+
+# Segredos e variáveis de ambiente
+.env
+.env.*
+!.env.example
+/senha
+*.pem
+*.key
+
+# Dependências
+node_modules/
+.pnpm-store/
+
+# Build e cache
+dist/
+.turbo/
+*.tsbuildinfo
+
+# Testes
+coverage/
+
+# Logs
+*.log
+
+# Editor e sistema operacional
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Configuração local do Claude Code
+.claude/settings.local.json
