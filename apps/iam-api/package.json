@@ -33,6 +33,7 @@
     "@nestjs/platform-fastify": "^12.6.3",
     "argon2": "^0.45.2",
     "drizzle-orm": "^0.45.4",
+    "ioredis": "^6.2.0",
     "jose": "^6.2.19",
     "nestjs-pino": "^5.3.2",
     "pg": "^8.23.1",

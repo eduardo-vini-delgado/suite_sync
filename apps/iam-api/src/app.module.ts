@@ -6,6 +6,8 @@ import { type Env, validateEnv } from './config/env.schema.js';
 import { DatabaseModule } from './shared/database/database.module.js';
 import { HealthController } from './health/health.controller.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { RateLimitModule } from './shared/rate-limit/rate-limit.module.js';
+import { RedisModule } from './shared/redis/redis.module.js';
 
 @Module({
   imports: [
@@ -14,6 +16,8 @@ import { AuthModule } from './modules/auth/auth.module.js';
       validate: validateEnv,
     }),
     DatabaseModule,
+    RedisModule,
+    RateLimitModule,
     AuthModule,
     LoggerModule.forRootAsync({
       inject: [ConfigService],

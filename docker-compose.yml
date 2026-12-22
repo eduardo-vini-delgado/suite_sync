@@ -21,5 +21,36 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: suite_sync_redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD não definida}
+    command: ["redis-server", "--appendonly", "no", "--requirepass", "${REDIS_PASSWORD}"]
+    healthcheck:
+      # redis-cli pode sair com 0 mesmo com erro de autenticação: exigir o PONG.
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Inspeção local de chaves e TTLs: pnpm redis:ui
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: suite_sync_redis_commander
+    profiles: ["tools"]
+    ports:
+      - "127.0.0.1:${REDIS_COMMANDER_PORT:-8081}:8081"
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    depends_on:
+      redis:
+        condition: service_healthy
+
 volumes:
   pg_data:

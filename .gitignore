@@ -1,5 +1,7 @@
 # Planos locais
 .plans/
+nextSteps.txt
+CLAUDE.md
 
 # Segredos e variáveis de ambiente
 .env

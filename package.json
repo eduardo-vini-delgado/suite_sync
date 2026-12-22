@@ -5,6 +5,8 @@
   "main": "index.js",
   "scripts": {
     "db:up": "docker compose up -d --wait",
+    "redis:ui": "docker compose up -d --wait redis-commander",
+    "redis:ui:stop": "docker compose stop redis-commander",
     "start:all": "docker compose up -d --wait && turbo run dev",
     "test": "echo \"Error: no test specified\" && exit 1"
   },

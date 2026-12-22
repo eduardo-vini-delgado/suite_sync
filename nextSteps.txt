@@ -1,1 +1,0 @@
-e quiser filtrar esse campo depois no Loki/Grafana: injetando PinoLogger do nestjs-pino, você pode logar como objeto — this.logger.error({ reason }, 'Falha ao verificar hash armazenado') — e aí reason vira uma chave própria no JSON em vez de ficar dentro do texto. Mas usando o Logger padrão do NestJS já funciona certinho!
