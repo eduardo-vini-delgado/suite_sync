@@ -5,14 +5,17 @@ import {
 } from '@nestjs/platform-fastify';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module.js';
+import { fastifyOptions } from './config/fastify.options.js';
 
 async function bootstrap() {
+  try {
+    process.loadEnvFile('.env');
+  } catch {
+  }
+
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({
-      logger: false,
-      trustProxy: true,
-    }),
+    new FastifyAdapter(fastifyOptions()),
     { bufferLogs: true },
   );
 

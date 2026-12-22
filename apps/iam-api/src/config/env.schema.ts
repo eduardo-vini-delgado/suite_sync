@@ -1,5 +1,21 @@
 import { z } from 'zod';
 
+const positiveInt = (fallback: number) =>
+    z.coerce.number().int().positive().default(fallback);
+
+// Vazio = não confiar em X-Forwarded-For. Aceita só IPs/CIDRs: `true` permitiria forjar o IP.
+export const trustProxySchema = z
+    .string()
+    .default('')
+    .transform((value) =>
+        value
+            .split(',')
+            .map((entry) => entry.trim())
+            .filter(Boolean),
+    )
+    .pipe(z.array(z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()])))
+    .transform((list) => (list.length > 0 ? list : false));
+
 export const envSchema = z.object({
     NODE_ENV: z
         .enum(['development', 'test', 'production'])
@@ -7,6 +23,14 @@ export const envSchema = z.object({
     PORT: z.coerce.number().int().positive().default(3001),
     DATABASE_URL: z.string().min(1),
     DATABASE_MIGRATION_URL: z.string().min(1),
+    REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+    TRUST_PROXY: trustProxySchema,
+    RATE_LIMIT_GLOBAL_MAX: positiveInt(120),
+    RATE_LIMIT_GLOBAL_WINDOW_SEC: positiveInt(60),
+    RATE_LIMIT_STRICT_IP_MAX: positiveInt(20),
+    RATE_LIMIT_STRICT_IP_WINDOW_SEC: positiveInt(60),
+    RATE_LIMIT_STRICT_ACCOUNT_MAX: positiveInt(5),
+    RATE_LIMIT_STRICT_ACCOUNT_WINDOW_SEC: positiveInt(900),
 });
 
 export type Env = z.infer<typeof envSchema>;

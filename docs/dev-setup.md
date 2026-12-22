@@ -12,17 +12,18 @@ Passo a passo para subir o banco, aplicar as migrations, rodar a `iam-api` e abr
 
 | Arquivo | Variáveis |
 | --- | --- |
-| `.env` (raiz) | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `IAM_OWNER_PASSWORD`, `IAM_APP_PASSWORD` |
-| `apps/iam-api/.env` | `NODE_ENV`, `PORT`, `DATABASE_URL`, `DATABASE_MIGRATION_URL` |
+| `.env` (raiz) | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `IAM_OWNER_PASSWORD`, `IAM_APP_PASSWORD`, `REDIS_PASSWORD`, `REDIS_PORT` |
+| `apps/iam-api/.env` | `NODE_ENV`, `PORT`, `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `REDIS_URL` (opcionais: `TRUST_PROXY`, `RATE_LIMIT_*`) |
 
-Use o `.env.example` da raiz como modelo.
+Use como modelo o `.env.example` da raiz e o `apps/iam-api/.env.example`.
 
 As senhas aparecem em dois lugares e precisam ser iguais:
 
 - `IAM_OWNER_PASSWORD` (raiz) e a senha em `DATABASE_MIGRATION_URL` (`iam_owner`)
 - `IAM_APP_PASSWORD` (raiz) e a senha em `DATABASE_URL` (`iam_app`)
+- `REDIS_PASSWORD` (raiz) e a senha em `REDIS_URL` (`redis://:<senha>@localhost:6379`). Use hexadecimal
 
-O `docker compose` sobe apenas o Postgres. A `iam-api` roda direto na máquina, com `pnpm dev`, e conecta no banco via `localhost`.
+O `docker compose` sobe o Postgres e o Redis. A `iam-api` roda direto na máquina, com `pnpm dev`, e conecta no banco via `localhost`.
 
 ## Primeira vez (ou depois de recriar o volume)
 
@@ -75,6 +76,28 @@ Notas:
 - O Studio não depende da API. Só precisa do Postgres e do `db:migrate`.
 - O Studio conecta como `iam_owner` (`DATABASE_MIGRATION_URL`). A API conecta como `iam_app` (`DATABASE_URL`).
 - Alguns navegadores (Brave, Safari) bloqueiam `local.drizzle.studio` por acessar localhost. Se a página não abrir, libere o acesso ou use outro navegador.
+
+## Redis e rate limiting
+
+| Tier | Padrão | Onde vale |
+| --- | --- | --- |
+| `GLOBAL` | 120 por 60 s, por IP | rotas sem `@RateLimit` (`/health` é isento) |
+| `STRICT_IP` | 20 por 60 s, por IP | `POST /auth/login` |
+| `STRICT_ACCOUNT` | 5 por 900 s, por IP + identificador | `POST /auth/login`; zera no `200` |
+
+Cada tier tem `RATE_LIMIT_<TIER>_MAX` e `RATE_LIMIT_<TIER>_WINDOW_SEC`. Com o Redis fora, as requisições são permitidas (fail-open) e um log `error` é registrado.
+
+`TRUST_PROXY` fica vazio em desenvolvimento. Atrás de um proxy ou gateway, informe os IPs/CIDRs dele, separados por vírgula. Sem isso, todos os clientes contam como o IP do proxy.
+
+Para ver chaves e TTLs em `http://localhost:8081`:
+
+```powershell
+# Na raiz
+pnpm redis:ui         # sobe o redis-commander (e o Redis, se estiver parado)
+pnpm redis:ui:stop    # para só o commander
+```
+
+O commander não tem login: deixe-o parado quando não estiver usando.
 
 ## Roles e permissões
 

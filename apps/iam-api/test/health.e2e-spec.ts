@@ -4,20 +4,23 @@ import {
   type NestFastifyApplication,
 } from '@nestjs/platform-fastify';
 import { Logger } from 'nestjs-pino';
+import { REDIS } from '../src/shared/redis/redis.module.js';
+import { setE2eEnv } from './e2e-env.js';
+import { fakeRedis } from './fake-redis.js';
 
 describe('HealthController (e2e)', () => {
   let app: NestFastifyApplication;
 
   beforeAll(async () => {
-    process.env.NODE_ENV = 'test';
-    process.env.DATABASE_URL = 'postgres://user:pass@localhost:5432/test';
-    process.env.DATABASE_MIGRATION_URL =
-      'postgres://owner:pass@localhost:5432/test';
+    setE2eEnv();
 
     const { AppModule } = await import('../src/app.module.js');
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(REDIS)
+      .useValue(fakeRedis())
+      .compile();
 
     app = moduleRef.createNestApplication<NestFastifyApplication>(
       new FastifyAdapter({ logger: false, trustProxy: true }),

@@ -5,6 +5,9 @@ import {
 import { Test } from '@nestjs/testing';
 import { PasswordService } from '../src/modules/auth/password.service.js';
 import { UsersRepository } from '../src/modules/users/users.repository.js';
+import { REDIS } from '../src/shared/redis/redis.module.js';
+import { setE2eEnv } from './e2e-env.js';
+import { fakeRedis } from './fake-redis.js';
 
 const PASSWORD = 'senha-correta';
 const SUCCESS = {
@@ -37,15 +40,14 @@ describe('POST /auth/login (e2e, sem banco)', () => {
     });
 
   beforeAll(async () => {
-    process.env.NODE_ENV = 'test';
-    process.env.DATABASE_URL = 'postgres://user:pass@localhost:5432/test';
-    process.env.DATABASE_MIGRATION_URL =
-      'postgres://owner:pass@localhost:5432/test';
+    setE2eEnv();
 
     const { AppModule } = await import('../src/app.module.js');
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(UsersRepository)
       .useValue(repository)
+      .overrideProvider(REDIS)
+      .useValue(fakeRedis())
       .compile();
 
     app = moduleRef.createNestApplication<NestFastifyApplication>(
