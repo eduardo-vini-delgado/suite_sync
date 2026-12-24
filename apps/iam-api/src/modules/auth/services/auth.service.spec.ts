@@ -1,7 +1,8 @@
 import { UnauthorizedException } from '@nestjs/common';
-import type { UsersService } from '../users/users.service.js';
+import type { UsersService } from '../../users/users.service.js';
 import { AuthService } from './auth.service.js';
 import type { PasswordService } from './password.service.js';
+import type { TokenService } from './token.service.js';
 
 const user = {
   id: 'id-1',
@@ -15,15 +16,22 @@ const dto = { identifier: 'maria', password: 'senha' };
 describe('AuthService.login', () => {
   const users = { findByIdentifier: vi.fn() };
   const passwords = { dummyHash: 'hash-dummy', verify: vi.fn() };
+  const tokens = { issueAccessToken: vi.fn() };
   const service = new AuthService(
     users as unknown as UsersService,
     passwords as unknown as PasswordService,
+    tokens as unknown as TokenService,
   );
 
   beforeEach(() => {
     vi.resetAllMocks();
     users.findByIdentifier.mockResolvedValue(user);
     passwords.verify.mockResolvedValue(true);
+    tokens.issueAccessToken.mockResolvedValue({
+      accessToken: 'jwt',
+      tokenType: 'Bearer',
+      expiresIn: 900,
+    });
   });
 
   const rejection = async () => {
@@ -32,11 +40,16 @@ describe('AuthService.login', () => {
     return (error as UnauthorizedException).getResponse();
   };
 
-  it('retorna os dados mínimos, sem passwordHash', async () => {
+  it('retorna o token e os dados mínimos, sem passwordHash', async () => {
     await expect(service.login(dto)).resolves.toStrictEqual({
+      accessToken: 'jwt',
+      tokenType: 'Bearer',
+      expiresIn: 900,
+      user: { id: 'id-1', username: 'MARIA', mustChangePassword: false },
+    });
+    expect(tokens.issueAccessToken).toHaveBeenCalledExactlyOnceWith({
       id: 'id-1',
       username: 'MARIA',
-      mustChangePassword: false,
     });
     expect(users.findByIdentifier).toHaveBeenCalledExactlyOnceWith('maria');
     expect(passwords.verify).toHaveBeenCalledExactlyOnceWith(
@@ -52,7 +65,7 @@ describe('AuthService.login', () => {
     });
 
     await expect(service.login(dto)).resolves.toMatchObject({
-      mustChangePassword: true,
+      user: expect.objectContaining({ mustChangePassword: true }),
     });
   });
 
@@ -66,6 +79,7 @@ describe('AuthService.login', () => {
       'hash-dummy',
       'senha',
     );
+    expect(tokens.issueAccessToken).not.toHaveBeenCalled();
   });
 
   it('rejeita usuário inativo com senha certa, após um verify', async () => {
@@ -74,6 +88,7 @@ describe('AuthService.login', () => {
     await rejection();
 
     expect(passwords.verify).toHaveBeenCalledOnce();
+    expect(tokens.issueAccessToken).not.toHaveBeenCalled();
   });
 
   it('responde igual nos três casos de 401', async () => {
@@ -89,6 +104,7 @@ describe('AuthService.login', () => {
     expect(missing).toEqual({ message: 'Credenciais inválidas' });
     expect(inactive).toEqual(missing);
     expect(wrongPassword).toEqual(missing);
+    expect(tokens.issueAccessToken).not.toHaveBeenCalled();
   });
 
   it('propaga erro do UsersService', async () => {

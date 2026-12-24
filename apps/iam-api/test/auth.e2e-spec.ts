@@ -3,7 +3,8 @@ import {
   type NestFastifyApplication,
 } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
-import { PasswordService } from '../src/modules/auth/password.service.js';
+import { createLocalJWKSet, decodeJwt, jwtVerify } from 'jose';
+import { PasswordService } from '../src/modules/auth/services/password.service.js';
 import { UsersRepository } from '../src/modules/users/users.repository.js';
 import { REDIS } from '../src/shared/redis/redis.module.js';
 import { setE2eEnv } from './e2e-env.js';
@@ -12,6 +13,9 @@ import { fakeRedis } from './fake-redis.js';
 const PASSWORD = 'senha-correta';
 const SUCCESS = {
   message: 'Login realizado com sucesso',
+  accessToken: expect.any(String),
+  tokenType: 'Bearer',
+  expiresIn: 900,
   user: { id: 'id-1', username: 'MARIA', mustChangePassword: false },
 };
 
@@ -76,6 +80,8 @@ describe('POST /auth/login (e2e, sem banco)', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toStrictEqual(SUCCESS);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers.pragma).toBe('no-cache');
     expect(repository.findByUsername).toHaveBeenCalledWith('MARIA');
   });
 
@@ -92,6 +98,25 @@ describe('POST /auth/login (e2e, sem banco)', () => {
     expect(repository.findByEmail).toHaveBeenCalledWith('maria@hotel.com');
   });
 
+  it('emite token verificável pelo JWKS servido via HTTP', async () => {
+    repository.findByUsername.mockResolvedValue(user());
+
+    const { accessToken, user: body } = (
+      await login({ identifier: 'maria', password: PASSWORD })
+    ).json();
+    const jwks = (
+      await app.inject({ method: 'GET', url: '/.well-known/jwks.json' })
+    ).json();
+
+    const { payload } = await jwtVerify(accessToken, createLocalJWKSet(jwks), {
+      issuer: 'suite-sync-iam',
+      audience: 'suite-sync-api',
+    });
+    expect(payload).toMatchObject({ sub: body.id, username: 'MARIA' });
+    expect(body.mustChangePassword).toBe(false);
+    expect(decodeJwt(accessToken)).not.toHaveProperty('mustChangePassword');
+  });
+
   it.each([
     ['usuário inexistente', () => null, PASSWORD],
     ['usuário inativo', () => user(false), PASSWORD],
@@ -103,6 +128,7 @@ describe('POST /auth/login (e2e, sem banco)', () => {
 
     expect(res.statusCode).toBe(401);
     expect(res.json()).toStrictEqual({ message: 'Credenciais inválidas' });
+    expect(res.body).not.toContain('accessToken');
   });
 
   it.each([

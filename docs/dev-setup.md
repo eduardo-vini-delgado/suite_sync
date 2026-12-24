@@ -13,9 +13,11 @@ Passo a passo para subir o banco, aplicar as migrations, rodar a `iam-api` e abr
 | Arquivo | Variáveis |
 | --- | --- |
 | `.env` (raiz) | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `IAM_OWNER_PASSWORD`, `IAM_APP_PASSWORD`, `REDIS_PASSWORD`, `REDIS_PORT` |
-| `apps/iam-api/.env` | `NODE_ENV`, `PORT`, `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `REDIS_URL` (opcionais: `TRUST_PROXY`, `RATE_LIMIT_*`) |
+| `apps/iam-api/.env` | `NODE_ENV`, `PORT`, `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `REDIS_URL`, `JWT_KEY_ID`, `JWT_PRIVATE_KEY` (opcionais: `TRUST_PROXY`, `RATE_LIMIT_*`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TTL_SEC`) |
 
 Use como modelo o `.env.example` da raiz e o `apps/iam-api/.env.example`.
+
+`JWT_KEY_ID` e `JWT_PRIVATE_KEY` são obrigatórias: sem elas a API não sobe. O comando para gerar o par está no [README](../README.md#environment-variables) (rode no Git Bash). Os padrões das opcionais são `suite-sync-iam` (`JWT_ISSUER`), `suite-sync-api` (`JWT_AUDIENCE`) e `900` segundos (`JWT_ACCESS_TTL_SEC`, máximo `3600`).
 
 As senhas aparecem em dois lugares e precisam ser iguais:
 

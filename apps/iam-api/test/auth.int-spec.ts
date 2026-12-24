@@ -5,10 +5,11 @@ import {
 } from '@nestjs/platform-fastify';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
+import { createLocalJWKSet, decodeJwt, jwtVerify } from 'jose';
 import type { Redis } from 'ioredis';
 import { AppModule } from '../src/app.module.js';
 import type { Env } from '../src/config/env.schema.js';
-import { PasswordService } from '../src/modules/auth/password.service.js';
+import { PasswordService } from '../src/modules/auth/services/password.service.js';
 import {
   type Database,
   DRIZZLE,
@@ -22,6 +23,7 @@ describe('POST /auth/login (PostgreSQL)', () => {
   const username = `INT_AUTH_${suffix.toUpperCase()}`;
   const email = `int.auth.${suffix}@example.com`;
   const inactive = `INT_OFF_${suffix.toUpperCase()}`;
+  const forced = `INT_MCP_${suffix.toUpperCase()}`;
   const password = randomBytes(16).toString('hex');
 
   // IPs próprios por execução, para não herdar contadores de execuções anteriores.
@@ -56,6 +58,11 @@ describe('POST /auth/login (PostgreSQL)', () => {
     const passwordHash = await app.get(PasswordService).hash(password);
     ({ id } = await fixture.create({ username, email, passwordHash }));
     await fixture.create({ username: inactive, passwordHash, isActive: false });
+    await fixture.create({
+      username: forced,
+      passwordHash,
+      mustChangePassword: true,
+    });
   });
 
   afterAll(async () => {
@@ -71,11 +78,17 @@ describe('POST /auth/login (PostgreSQL)', () => {
     const res = await login(identifier, password);
 
     expect(res.statusCode).toBe(200);
-    expect(res.json().user).toStrictEqual({
-      id,
-      username,
-      mustChangePassword: false,
-    });
+    const body = res.json();
+    expect(body.user).toStrictEqual({ id, username, mustChangePassword: false });
+    expect(body.tokenType).toBe('Bearer');
+
+    // Valida o JWT só com a chave pública publicada pelo próprio app.
+    const jwks = (
+      await app.inject({ method: 'GET', url: '/.well-known/jwks.json' })
+    ).json();
+    const { payload } = await jwtVerify(body.accessToken, createLocalJWKSet(jwks));
+    expect(payload.sub).toBe(id);
+    expect(decodeJwt(body.accessToken)).not.toHaveProperty('mustChangePassword');
   });
 
   it.each([
@@ -86,6 +99,17 @@ describe('POST /auth/login (PostgreSQL)', () => {
 
     expect(res.statusCode).toBe(401);
     expect(res.json()).toStrictEqual({ message: 'Credenciais inválidas' });
+    expect(res.body).not.toContain('accessToken');
+  });
+
+  it('mustChangePassword vai na resposta e não no token', async () => {
+    const res = await login(forced, password);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().user.mustChangePassword).toBe(true);
+    expect(decodeJwt(res.json().accessToken)).not.toHaveProperty(
+      'mustChangePassword',
+    );
   });
 
   it('429 após esgotar as tentativas da conta', async () => {
