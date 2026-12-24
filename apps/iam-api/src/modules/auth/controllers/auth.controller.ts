@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Header, HttpCode, Post } from '@nestjs/common';
 import { RateLimit } from '../../../shared/rate-limit/rate-limit.decorators.js';
 import { ZodValidationPipe } from '../../../shared/pipes/zod-validation.pipe.js';
 import { AuthService } from '../services/auth.service.js';
@@ -11,6 +11,8 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Header('Pragma', 'no-cache')
   @RateLimit([
     { tier: 'STRICT_IP', keyPrefix: 'auth:login' },
     {
@@ -20,9 +22,10 @@ export class AuthController {
       resetOnSuccess: true,
     },
   ])
-  async login(@Body(new ZodValidationPipe(loginSchema)) dto: LoginDto) {
-    const user = await this.auth.login(dto);
+  async login(
+    @Body(new ZodValidationPipe(loginSchema)) dto: LoginDto) {
+    const result = await this.auth.login(dto);
 
-    return { message: 'Login realizado com sucesso', user };
+    return { message: 'Login realizado com sucesso', ...result };
   }
 }

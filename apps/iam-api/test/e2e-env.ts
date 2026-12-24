@@ -1,3 +1,11 @@
+import { generateKeyPairSync } from 'node:crypto';
+
+function generatedPrivateKey() {
+  const { privateKey } = generateKeyPairSync('ed25519');
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  return Buffer.from(pem).toString('base64');
+}
+
 /** Ambiente dos e2e: nada aqui precisa estar no ar. Chamar antes de importar o AppModule. */
 export function setE2eEnv(overrides: Record<string, string> = {}) {
   Object.assign(process.env, {
@@ -6,6 +14,11 @@ export function setE2eEnv(overrides: Record<string, string> = {}) {
     DATABASE_MIGRATION_URL: 'postgres://owner:pass@localhost:5432/test',
     REDIS_URL: 'redis://:senha@127.0.0.1:1',
     TRUST_PROXY: '',
+    JWT_ISSUER: 'suite-sync-iam',
+    JWT_AUDIENCE: 'suite-sync-api',
+    JWT_ACCESS_TTL_SEC: '900',
+    JWT_KEY_ID: 'test-key',
+    JWT_PRIVATE_KEY: generatedPrivateKey(),
     RATE_LIMIT_GLOBAL_MAX: '1000',
     RATE_LIMIT_STRICT_IP_MAX: '1000',
     RATE_LIMIT_STRICT_ACCOUNT_MAX: '1000',

@@ -18,12 +18,15 @@ A multi-tenant hotel ERP built as a set of domain-isolated APIs in a single mono
 - **Database:** PostgreSQL 16 with an isolated `iam` schema and separate roles:
   - `iam_owner` for migrations (and Drizzle Studio)
   - `iam_app` for runtime
+- **Redis:** Redis 7 (password-protected, bound to `127.0.0.1`), used for rate limiting. An optional redis-commander UI for inspecting keys and TTLs starts with `pnpm redis:ui` (stop it with `pnpm redis:ui:stop`).
+- **Rate limiting:** a reusable guard backed by Redis, configured through the `RATE_LIMIT_*` variables. When the limit is hit, the API answers `429` with a `Retry-After` header.
 - **Endpoints:**
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/health` | Liveness check |
-| `POST` | `/auth/login` | v1: credential validation only, protected against timing attacks and user enumeration. No JWT or refresh token yet. |
+| `GET` | `/health` | Liveness check (not rate limited) |
+| `POST` | `/auth/login` | Validates credentials, protected against timing attacks and user enumeration, and issues an EdDSA-signed JWT access token (no refresh token yet). Rate limited per IP and per account. |
+| `GET` | `/.well-known/jwks.json` | Public key set (JWKS) to verify access tokens |
 
 `POST /auth/login` accepts a username or e-mail (case-insensitive) as `identifier`:
 
@@ -31,15 +34,17 @@ A multi-tenant hotel ERP built as a set of domain-isolated APIs in a single mono
 { "identifier": "jane.doe", "password": "..." }
 ```
 
-It returns `200` with the user's `id`, `username` and `mustChangePassword`. A wrong password, an unknown user and an inactive user all get the same `401` response.
+It returns `200` with `accessToken` (JWT signed with Ed25519, `typ: at+jwt`), `tokenType: "Bearer"`, `expiresIn` (seconds) and the `user` (`id`, `username`, `mustChangePassword`). The response is sent with `Cache-Control: no-store`. A wrong password, an unknown user and an inactive user all get the same `401` response.
+
+Login attempts are limited per IP and per account (defaults: 20 per minute per IP, 5 per 15 minutes per account). The per-account counter is reset after a successful login. Rate limiting is **fail-open**: if Redis is unavailable, requests are allowed and the failure is logged.
 
 ## Roadmap
 
 | Cycle | Focus |
 | --- | --- |
-| 1. Minimal login | Credential validation (done), then tenant membership resolution and a short-lived JWT access token |
-| 2. Stateful sessions | Redis, rotating refresh tokens with reuse detection, logout |
-| 3. Edge hardening | Rate limiting, authentication audit log, asymmetric signing and a JWKS endpoint |
+| 1. Minimal login | Credential validation and short-lived JWT access token (done), then tenant membership resolution |
+| 2. Stateful sessions | Redis (installed, used for rate limiting), rotating refresh tokens with reuse detection, logout |
+| 3. Edge hardening | Rate limiting (done for login), asymmetric signing and a JWKS endpoint (done), then authentication audit log |
 | 4. Domain expansion | Further bounded-context APIs (booking, sales, people, BI), shared contracts and an API gateway |
 
 Cycles 1–3 are detailed in [RFC-001](docs/rfc/001-iam-login-plan.md); cycle 4 follows the direction set in [ADR-001](docs/adr/001-domain-isolated-apis-nestjs-fastify.md).
@@ -68,20 +73,52 @@ Two `.env` files are needed.
 cp .env.example .env
 ```
 
-**`apps/iam-api/.env`** (used by the API and migrations):
+The root `.env` also defines `REDIS_PASSWORD`, `REDIS_PORT` and `REDIS_COMMANDER_PORT`.
+
+**`apps/iam-api/.env`** (used by the API and migrations): copy [apps/iam-api/.env.example](apps/iam-api/.env.example) and fill in the passwords.
 
 ```dotenv
 NODE_ENV=development
 PORT=3001
 DATABASE_URL=postgres://iam_app:<IAM_APP_PASSWORD>@localhost:5432/<POSTGRES_DB>
 DATABASE_MIGRATION_URL=postgres://iam_owner:<IAM_OWNER_PASSWORD>@localhost:5432/<POSTGRES_DB>
+REDIS_URL=redis://:<REDIS_PASSWORD>@localhost:6379
+
+# Rate limiting (MAX = requests, WINDOW_SEC = window in seconds). Optional: defaults below.
+RATE_LIMIT_GLOBAL_MAX=120
+RATE_LIMIT_GLOBAL_WINDOW_SEC=60
+RATE_LIMIT_STRICT_IP_MAX=20
+RATE_LIMIT_STRICT_IP_WINDOW_SEC=60
+RATE_LIMIT_STRICT_ACCOUNT_MAX=5
+RATE_LIMIT_STRICT_ACCOUNT_WINDOW_SEC=900
+
+# Comma-separated IPs/CIDRs of trusted proxies. Empty = ignore X-Forwarded-For.
+TRUST_PROXY=
+
+# Access token (EdDSA). JWT_ISSUER, JWT_AUDIENCE and JWT_ACCESS_TTL_SEC (max 3600) are optional.
+JWT_KEY_ID=<kid>
+JWT_PRIVATE_KEY=<PKCS#8 PEM in base64, single line>
 ```
 
-The role passwords must match `IAM_APP_PASSWORD` and `IAM_OWNER_PASSWORD` in the root `.env`. If you change `POSTGRES_PORT`, update both URLs.
+Generate the signing key once (it prints only the two variables; append them to `apps/iam-api/.env`):
 
-### Database
+```bash
+node -e "
+const { generateKeyPairSync, randomBytes } = require('node:crypto');
+const { privateKey } = generateKeyPairSync('ed25519');
+const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+console.log('JWT_KEY_ID=iam-' + new Date().toISOString().slice(0, 10) + '-' + randomBytes(3).toString('hex'));
+console.log('JWT_PRIVATE_KEY=' + Buffer.from(pem).toString('base64'));
+" >> apps/iam-api/.env
+```
 
-From the repository root, start PostgreSQL:
+The public key is derived from the private one at boot and served at `/.well-known/jwks.json`. Never commit or log `JWT_PRIVATE_KEY`.
+
+The passwords must match `IAM_APP_PASSWORD`, `IAM_OWNER_PASSWORD` and `REDIS_PASSWORD` in the root `.env`. If you change `POSTGRES_PORT` or `REDIS_PORT`, update the URLs. `REDIS_URL` is required; the `RATE_LIMIT_*` variables fall back to the defaults shown. Behind a reverse proxy, list the proxy's IPs in `TRUST_PROXY`, otherwise every client appears with the proxy's IP.
+
+### Database and Redis
+
+From the repository root, start PostgreSQL and Redis:
 
 ```bash
 pnpm db:up
@@ -113,7 +150,7 @@ Run these from `apps/iam-api`:
 | Command | Scope | Needs a database |
 | --- | --- | --- |
 | `pnpm test` | Unit tests | No |
-| `pnpm test:e2e` | HTTP end-to-end tests | No |
-| `pnpm test:int` | Integration tests against PostgreSQL | Yes (`pnpm db:up` and `pnpm db:migrate`) |
+| `pnpm test:e2e` | HTTP end-to-end tests (use a fake Redis) | No |
+| `pnpm test:int` | Integration tests against PostgreSQL and Redis | Yes (`pnpm db:up` and `pnpm db:migrate`) |
 
 For Drizzle Studio, migration workflow and troubleshooting, see the [development setup guide](docs/dev-setup.md) (in Portuguese).
