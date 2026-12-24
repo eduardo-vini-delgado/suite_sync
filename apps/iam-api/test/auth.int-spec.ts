@@ -8,7 +8,7 @@ import { Test } from '@nestjs/testing';
 import type { Redis } from 'ioredis';
 import { AppModule } from '../src/app.module.js';
 import type { Env } from '../src/config/env.schema.js';
-import { PasswordService } from '../src/modules/auth/password.service.js';
+import { PasswordService } from '../src/modules/auth/services/password.service.js';
 import {
   type Database,
   DRIZZLE,

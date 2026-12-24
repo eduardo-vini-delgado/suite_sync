@@ -1,9 +1,9 @@
 import { Body, Controller, HttpCode, Post } from '@nestjs/common';
-import { RateLimit } from '../../shared/rate-limit/rate-limit.decorators.js';
-import { ZodValidationPipe } from '../../shared/pipes/zod-validation.pipe.js';
-import { AuthService } from './auth.service.js';
-import { type LoginDto, loginSchema } from './dto/login.dto.js';
-import { loginIdentifier } from './login-identifier.js';
+import { RateLimit } from '../../../shared/rate-limit/rate-limit.decorators.js';
+import { ZodValidationPipe } from '../../../shared/pipes/zod-validation.pipe.js';
+import { AuthService } from '../services/auth.service.js';
+import { type LoginDto, loginSchema } from '../dto/login.dto.js';
+import { loginIdentifier } from '../login-identifier.js';
 
 @Controller('auth')
 export class AuthController {

@@ -1,5 +1,5 @@
 import { UnauthorizedException } from '@nestjs/common';
-import type { UsersService } from '../users/users.service.js';
+import type { UsersService } from '../../users/users.service.js';
 import { AuthService } from './auth.service.js';
 import type { PasswordService } from './password.service.js';
 

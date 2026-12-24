@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { UsersService } from '../users/users.service.js';
-import type { LoginDto } from './dto/login.dto.js';
+import { UsersService } from '../../users/users.service.js';
+import type { LoginDto } from '../dto/login.dto.js';
 import { PasswordService } from './password.service.js';
 
 export interface AuthenticatedUser {
