@@ -8,6 +8,10 @@ export type { UserCredentials };
 export class UsersService {
   constructor(private readonly repository: UsersRepository) {}
 
+  findById(id: string): Promise<UserCredentials | null> {
+    return this.repository.findById(id);
+  }
+
   findByIdentifier(identifier: string): Promise<UserCredentials | null> {
     const trimmed = identifier.trim();
     const email = trimmed.toLowerCase();

@@ -1,4 +1,4 @@
-import type { RateLimitRequest } from '../../shared/rate-limit/rate-limit.types.js';
+import type { RateLimitRequest } from '../../../shared/rate-limit/rate-limit.types.js';
 
 /** Identificador canônico do corpo ainda não validado, para a chave por conta. */
 export function loginIdentifier({

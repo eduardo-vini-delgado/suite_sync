@@ -43,3 +43,13 @@ describe('UsersService.findByIdentifier', () => {
     expect(repository.findByUsername).not.toHaveBeenCalled();
   });
 });
+
+describe('UsersService.findById', () => {
+  it('delega ao repositório', async () => {
+    const repository = { findById: vi.fn().mockResolvedValue(null) };
+    const service = new UsersService(repository as unknown as UsersRepository);
+
+    await expect(service.findById('id-1')).resolves.toBeNull();
+    expect(repository.findById).toHaveBeenCalledExactlyOnceWith('id-1');
+  });
+});

@@ -6,7 +6,9 @@ export interface AccessTokenClaims {
   exp: number;
   jti: string;
   username: string;
-  // Próximas etapas: sid (sessão), tenantId/branchId (multi-tenancy)
+  /** Sessão no Redis: fixo do login ao fim da sessão. */
+  sid: string;
+  // Próxima etapa: tenantId/branchId (multi-tenancy)
 }
 
 export interface AccessTokenResult {

@@ -13,7 +13,7 @@ Passo a passo para subir o banco, aplicar as migrations, rodar a `iam-api` e abr
 | Arquivo | Variáveis |
 | --- | --- |
 | `.env` (raiz) | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `IAM_OWNER_PASSWORD`, `IAM_APP_PASSWORD`, `REDIS_PASSWORD`, `REDIS_PORT` |
-| `apps/iam-api/.env` | `NODE_ENV`, `PORT`, `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `REDIS_URL`, `JWT_KEY_ID`, `JWT_PRIVATE_KEY` (opcionais: `TRUST_PROXY`, `RATE_LIMIT_*`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TTL_SEC`) |
+| `apps/iam-api/.env` | `NODE_ENV`, `PORT`, `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `REDIS_URL`, `JWT_KEY_ID`, `JWT_PRIVATE_KEY` (opcionais: `TRUST_PROXY`, `RATE_LIMIT_*`, `REFRESH_*`, `COOKIE_SECURE`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TTL_SEC`) |
 
 Use como modelo o `.env.example` da raiz e o `apps/iam-api/.env.example`.
 
@@ -79,7 +79,9 @@ Notas:
 - O Studio conecta como `iam_owner` (`DATABASE_MIGRATION_URL`). A API conecta como `iam_app` (`DATABASE_URL`).
 - Alguns navegadores (Brave, Safari) bloqueiam `local.drizzle.studio` por acessar localhost. Se a página não abrir, libere o acesso ou use outro navegador.
 
-## Redis e rate limiting
+## Redis: rate limiting e sessões
+
+### Rate limiting
 
 | Tier | Padrão | Onde vale |
 | --- | --- | --- |
@@ -90,6 +92,38 @@ Notas:
 Cada tier tem `RATE_LIMIT_<TIER>_MAX` e `RATE_LIMIT_<TIER>_WINDOW_SEC`. Com o Redis fora, as requisições são permitidas (fail-open) e um log `error` é registrado.
 
 `TRUST_PROXY` fica vazio em desenvolvimento. Atrás de um proxy ou gateway, informe os IPs/CIDRs dele, separados por vírgula. Sem isso, todos os clientes contam como o IP do proxy.
+
+### Sessões
+
+O `SessionService` é fail-closed: com o Redis fora, login, refresh e logout (com cookie) respondem `503`. O rate limit continua fail-open.
+
+| Chave | Conteúdo | TTL |
+| --- | --- | --- |
+| `auth:session:<sid>` | hash com `userId` e os hashes do refresh token | `REFRESH_TOKEN_TTL_SEC`, desde o login |
+| `auth:user-session:<userId>` | `sid` ativo (uma sessão por usuário) | o mesmo |
+| `auth:probe` | teste de escrita feito no login | 1 s |
+
+O Redis roda sem AOF: recriar o contêiner encerra as sessões.
+
+| Variável | Padrão | Regra |
+| --- | --- | --- |
+| `REFRESH_TOKEN_TTL_SEC` | `604800` | duração da sessão, máximo 30 dias |
+| `REFRESH_REUSE_GRACE_SEC` | `10` | de `0` a `60`; `0` desliga a tolerância |
+| `REFRESH_COOKIE_NAME` | `suite_sync_rt` | letras, números, `_` e `-` |
+| `REFRESH_COOKIE_SAMESITE` | `strict` | `strict` ou `lax` |
+| `COOKIE_SECURE` | `true` | `false` só em dev sem HTTPS; proibido em `production` |
+
+### Postman e curl
+
+A API local é HTTP, e um cookie `Secure` não é devolvido por HTTP. Defina `COOKIE_SECURE=false` em `apps/iam-api/.env` e reinicie a API.
+
+1. `POST http://localhost:3001/auth/login` com `{ "identifier": "...", "password": "..." }`. O cookie `suite_sync_rt` fica guardado (botão **Cookies** do Postman).
+2. `POST http://localhost:3001/auth/refresh`, sem corpo: responde `200` e troca o cookie.
+3. Para testar o reuso, copie o valor do cookie antes de um refresh, espere mais de 10 s e envie o valor antigo: `401`, e a sessão cai.
+4. `POST http://localhost:3001/auth/logout`: `204`.
+5. Faça login de novo, rode `docker compose stop redis` e repita: `503`. Depois, `docker compose start redis`.
+
+### Inspeção
 
 Para ver chaves e TTLs em `http://localhost:8081`:
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { type NewUser, users } from '../src/modules/users/users.schema.js';
 import type { Database } from '../src/shared/database/database.module.js';
 
@@ -21,6 +21,10 @@ export function usersFixture(db: () => Database) {
         .returning();
       ids.push(user.id);
       return user;
+    },
+
+    async setActive(id: string, isActive: boolean) {
+      await db().update(users).set({ isActive }).where(eq(users.id, id));
     },
 
     async cleanup() {

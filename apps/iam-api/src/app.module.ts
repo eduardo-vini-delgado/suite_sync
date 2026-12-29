@@ -27,7 +27,11 @@ import { RedisModule } from './shared/redis/redis.module.js';
         return {
           pinoHttp: {
             level: isProd ? 'info' : 'debug',
-            redact: ['req.headers.authorization', 'req.body.password'],
+            redact: [
+              'req.headers.authorization',
+              'req.headers.cookie',
+              'req.body.password',
+            ],
             autoLogging: {
               // originalUrl: middlewares no Fastify podem reescrever req.url
               ignore: (req: IncomingMessage & { originalUrl?: string }) =>
