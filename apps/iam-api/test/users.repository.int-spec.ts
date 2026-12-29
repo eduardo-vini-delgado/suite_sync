@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { UsersRepository } from '../src/modules/users/users.repository.js';
@@ -42,6 +42,14 @@ describe('UsersRepository (PostgreSQL)', () => {
     await expect(
       repository.findByUsername(username.toUpperCase()),
     ).resolves.toMatchObject({ id });
+  });
+
+  it('encontra por id', async () => {
+    await expect(repository.findById(id)).resolves.toMatchObject({
+      id,
+      username,
+    });
+    await expect(repository.findById(randomUUID())).resolves.toBeNull();
   });
 
   it('retorna null quando não existe', async () => {

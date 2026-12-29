@@ -4,10 +4,12 @@ import {
 } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { fastifyOptions } from '../src/config/fastify.options.js';
+import { SessionService } from '../src/modules/auth/services/session.service.js';
 import { UsersRepository } from '../src/modules/users/users.repository.js';
 import { REDIS } from '../src/shared/redis/redis.module.js';
 import { setE2eEnv } from './e2e-env.js';
 import { fakeRedis } from './fake-redis.js';
+import { FakeSessionService } from './fake-session-service.js';
 
 const rejecting = () => {
   const redis = fakeRedis();
@@ -29,7 +31,10 @@ describe.each([
     const { AppModule } = await import('../src/app.module.js');
     const builder = Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(UsersRepository)
-      .useValue({ findByUsername: vi.fn().mockResolvedValue(null) });
+      .useValue({ findByUsername: vi.fn().mockResolvedValue(null) })
+      // A sessão é fail-closed: aqui só interessa o rate limit.
+      .overrideProvider(SessionService)
+      .useValue(new FakeSessionService());
     if (redis) builder.overrideProvider(REDIS).useValue(redis());
     const moduleRef = await builder.compile();
 

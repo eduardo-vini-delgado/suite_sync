@@ -23,6 +23,56 @@ const messageOf = (config: Record<string, unknown>) => {
   return '';
 };
 
+describe('envSchema (sessão)', () => {
+  it('aplica os defaults', () => {
+    expect(validateEnv(base)).toMatchObject({
+      REFRESH_TOKEN_TTL_SEC: 604_800,
+      REFRESH_REUSE_GRACE_SEC: 10,
+      REFRESH_COOKIE_NAME: 'suite_sync_rt',
+      REFRESH_COOKIE_SAMESITE: 'strict',
+      COOKIE_SECURE: true,
+    });
+  });
+
+  it.each([
+    ['REFRESH_TOKEN_TTL_SEC', '0'],
+    ['REFRESH_TOKEN_TTL_SEC', '2592001'],
+    ['REFRESH_REUSE_GRACE_SEC', '-1'],
+    ['REFRESH_REUSE_GRACE_SEC', '61'],
+    ['REFRESH_COOKIE_NAME', 'com;ponto'],
+    ['REFRESH_COOKIE_NAME', 'a'.repeat(65)],
+    ['REFRESH_COOKIE_SAMESITE', 'none'],
+    ['COOKIE_SECURE', 'talvez'],
+  ])('rejeita %s=%s', (key, value) => {
+    expect(messageOf({ ...base, [key]: value })).toContain(key);
+  });
+
+  it('aceita os limites', () => {
+    expect(
+      validateEnv({
+        ...base,
+        REFRESH_TOKEN_TTL_SEC: '2592000',
+        REFRESH_REUSE_GRACE_SEC: '0',
+      }),
+    ).toMatchObject({
+      REFRESH_TOKEN_TTL_SEC: 2_592_000,
+      REFRESH_REUSE_GRACE_SEC: 0,
+    });
+  });
+
+  it('lê COOKIE_SECURE="false" como false', () => {
+    expect(validateEnv({ ...base, COOKIE_SECURE: 'false' }).COOKIE_SECURE).toBe(
+      false,
+    );
+  });
+
+  it('recusa COOKIE_SECURE=false em production', () => {
+    expect(
+      messageOf({ ...base, NODE_ENV: 'production', COOKIE_SECURE: 'false' }),
+    ).toContain('COOKIE_SECURE');
+  });
+});
+
 describe('envSchema (JWT)', () => {
   it('aplica os defaults', () => {
     expect(validateEnv(base)).toMatchObject({

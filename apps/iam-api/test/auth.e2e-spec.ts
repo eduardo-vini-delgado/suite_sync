@@ -5,10 +5,12 @@ import {
 import { Test } from '@nestjs/testing';
 import { createLocalJWKSet, decodeJwt, jwtVerify } from 'jose';
 import { PasswordService } from '../src/modules/auth/services/password.service.js';
+import { SessionService } from '../src/modules/auth/services/session.service.js';
 import { UsersRepository } from '../src/modules/users/users.repository.js';
 import { REDIS } from '../src/shared/redis/redis.module.js';
 import { setE2eEnv } from './e2e-env.js';
 import { fakeRedis } from './fake-redis.js';
+import { FakeSessionService } from './fake-session-service.js';
 
 const PASSWORD = 'senha-correta';
 const SUCCESS = {
@@ -50,6 +52,8 @@ describe('POST /auth/login (e2e, sem banco)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(UsersRepository)
       .useValue(repository)
+      .overrideProvider(SessionService)
+      .useValue(new FakeSessionService())
       .overrideProvider(REDIS)
       .useValue(fakeRedis())
       .compile();

@@ -51,11 +51,11 @@ export class TokenService implements OnModuleInit {
     this.verifyKey = await importJWK(this.publicJwk, ALG);
   }
 
-  async issueAccessToken(user: {
-    id: string;
-    username: string;
-  }): Promise<AccessTokenResult> {
-    const accessToken = await new SignJWT({ username: user.username })
+  async issueAccessToken(
+    user: { id: string; username: string },
+    sid: string,
+  ): Promise<AccessTokenResult> {
+    const accessToken = await new SignJWT({ username: user.username, sid })
       .setProtectedHeader({ alg: ALG, kid: this.kid, typ: TYP })
       .setSubject(user.id)
       .setIssuer(this.issuer)
@@ -74,7 +74,7 @@ export class TokenService implements OnModuleInit {
       audience: this.audience,
       algorithms: [ALG],
       typ: TYP,
-      requiredClaims: ['sub', 'iss', 'aud', 'iat', 'exp', 'jti', 'username'],
+      requiredClaims: ['sub', 'iss', 'aud', 'iat', 'exp', 'jti', 'username', 'sid'],
     });
 
     return payload as unknown as AccessTokenClaims;

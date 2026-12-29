@@ -18,14 +18,16 @@ A multi-tenant hotel ERP built as a set of domain-isolated APIs in a single mono
 - **Database:** PostgreSQL 16 with an isolated `iam` schema and separate roles:
   - `iam_owner` for migrations (and Drizzle Studio)
   - `iam_app` for runtime
-- **Redis:** Redis 7 (password-protected, bound to `127.0.0.1`), used for rate limiting. An optional redis-commander UI for inspecting keys and TTLs starts with `pnpm redis:ui` (stop it with `pnpm redis:ui:stop`).
+- **Redis:** Redis 7 (password-protected, bound to `127.0.0.1`), used for rate limiting and sessions. An optional redis-commander UI for inspecting keys and TTLs starts with `pnpm redis:ui` (stop it with `pnpm redis:ui:stop`).
 - **Rate limiting:** a reusable guard backed by Redis, configured through the `RATE_LIMIT_*` variables. When the limit is hit, the API answers `429` with a `Retry-After` header.
 - **Endpoints:**
 
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/health` | Liveness check (not rate limited) |
-| `POST` | `/auth/login` | Validates credentials, protected against timing attacks and user enumeration, and issues an EdDSA-signed JWT access token (no refresh token yet). Rate limited per IP and per account. |
+| `POST` | `/auth/login` | Validates credentials, protected against timing attacks and user enumeration, and opens a session: EdDSA-signed JWT access token plus a refresh token cookie. Rate limited per IP and per account. |
+| `POST` | `/auth/refresh` | Rotates the refresh token cookie and issues a new access token |
+| `POST` | `/auth/logout` | Revokes the session and clears the cookie |
 | `GET` | `/.well-known/jwks.json` | Public key set (JWKS) to verify access tokens |
 
 `POST /auth/login` accepts a username or e-mail (case-insensitive) as `identifier`:
@@ -34,16 +36,43 @@ A multi-tenant hotel ERP built as a set of domain-isolated APIs in a single mono
 { "identifier": "jane.doe", "password": "..." }
 ```
 
-It returns `200` with `accessToken` (JWT signed with Ed25519, `typ: at+jwt`), `tokenType: "Bearer"`, `expiresIn` (seconds) and the `user` (`id`, `username`, `mustChangePassword`). The response is sent with `Cache-Control: no-store`. A wrong password, an unknown user and an inactive user all get the same `401` response.
+It returns `200` with `accessToken` (JWT signed with Ed25519, `typ: at+jwt`), `tokenType: "Bearer"`, `expiresIn` (seconds) and the `user` (`id`, `username`, `mustChangePassword`). The response is sent with `Cache-Control: no-store` and sets the refresh token cookie (see below); the refresh token is never in the body. A wrong password, an unknown user and an inactive user all get the same `401` response.
 
-Login attempts are limited per IP and per account (defaults: 20 per minute per IP, 5 per 15 minutes per account). The per-account counter is reset after a successful login. Rate limiting is **fail-open**: if Redis is unavailable, requests are allowed and the failure is logged.
+Login attempts are limited per IP and per account (defaults: 20 per minute per IP, 5 per 15 minutes per account). The per-account counter is reset after a successful login. Rate limiting (`RateLimitGuard`) is **fail-open**: if Redis is unavailable, requests are allowed and the failure is logged.
+
+The session layer (`SessionService`) is the opposite, **fail-closed**: when Redis is unavailable, login, refresh and logout answer `503` and no token is issued. The only exception is a logout without a valid cookie, which has nothing to revoke and answers `204`. Access tokens already issued keep working until they expire.
+
+### Sessions and refresh token
+
+Each user has **one active session**: a new login revokes the previous one. The refresh token is opaque, only its hashes are stored in Redis, and it travels in a cookie:
+
+```
+suite_sync_rt=<token>; Max-Age=604800; Path=/auth; HttpOnly; Secure; SameSite=Strict
+```
+
+The access token carries the session id in the `sid` claim. Both endpoints below take no body and no `Authorization` header, only the cookie.
+
+- `POST /auth/refresh` returns `200` with `accessToken`, `tokenType`, `expiresIn` and `user`, and sets a new cookie. Parallel requests that still carry the previous token within `REFRESH_REUSE_GRACE_SEC` get a `200` without `Set-Cookie`. Reusing an old token after that revokes the session. Every `401` (`Sessão inválida ou expirada`) clears the cookie.
+- `POST /auth/logout` returns `204` and clears the cookie. It is idempotent. On a `503` the cookie is kept so the client can retry, and the client should show the error: the user is still signed in.
+
+The session lifetime is **absolute**: it ends `REFRESH_TOKEN_TTL_SEC` after the login, and rotating does not extend it.
+
+Revocation acts on the **refresh** token. Services verify access tokens locally with the JWKS, so an access token from a revoked session stays valid until it expires (`JWT_ACCESS_TTL_SEC`, 15 minutes by default).
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `REFRESH_TOKEN_TTL_SEC` | `604800` | Session lifetime, at most 30 days |
+| `REFRESH_REUSE_GRACE_SEC` | `10` | `0` to `60`; `0` disables the grace window |
+| `REFRESH_COOKIE_NAME` | `suite_sync_rt` | |
+| `REFRESH_COOKIE_SAMESITE` | `strict` | `strict` or `lax`. Front end and API must be same-site |
+| `COOKIE_SECURE` | `true` | Set `false` only for local HTTP. The API refuses to boot with `false` in `production` |
 
 ## Roadmap
 
 | Cycle | Focus |
 | --- | --- |
 | 1. Minimal login | Credential validation and short-lived JWT access token (done), then tenant membership resolution |
-| 2. Stateful sessions | Redis (installed, used for rate limiting), rotating refresh tokens with reuse detection, logout |
+| 2. Stateful sessions | Redis, single session per user, rotating refresh tokens with reuse detection, logout (done) |
 | 3. Edge hardening | Rate limiting (done for login), asymmetric signing and a JWKS endpoint (done), then authentication audit log |
 | 4. Domain expansion | Further bounded-context APIs (booking, sales, people, BI), shared contracts and an API gateway |
 
@@ -94,6 +123,9 @@ RATE_LIMIT_STRICT_ACCOUNT_WINDOW_SEC=900
 
 # Comma-separated IPs/CIDRs of trusted proxies. Empty = ignore X-Forwarded-For.
 TRUST_PROXY=
+
+# Sessions (optional: defaults in "Sessions and refresh token"). COOKIE_SECURE=false only for local HTTP.
+COOKIE_SECURE=false
 
 # Access token (EdDSA). JWT_ISSUER, JWT_AUDIENCE and JWT_ACCESS_TTL_SEC (max 3600) are optional.
 JWT_KEY_ID=<kid>

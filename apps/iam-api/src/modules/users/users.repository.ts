@@ -25,6 +25,10 @@ export class UsersRepository {
     return this.findOne(sql`upper(${users.username}) = ${username}`);
   }
 
+  findById(id: string): Promise<UserCredentials | null> {
+    return this.findOne(sql`${users.id} = ${id}`);
+  }
+
   private async findOne(where: SQL): Promise<UserCredentials | null> {
     const [user] = await this.db
       .select({

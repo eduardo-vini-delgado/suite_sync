@@ -32,6 +32,7 @@ describe('POST /auth/login (PostgreSQL)', () => {
   let app: NestFastifyApplication;
   let redis: Redis;
   let id: string;
+  const userIds: string[] = [];
   const fixture = usersFixture(() => app.get<Database>(DRIZZLE));
 
   const login = (identifier: string, secret: string, ip = `${net}.1`) =>
@@ -58,15 +59,21 @@ describe('POST /auth/login (PostgreSQL)', () => {
     const passwordHash = await app.get(PasswordService).hash(password);
     ({ id } = await fixture.create({ username, email, passwordHash }));
     await fixture.create({ username: inactive, passwordHash, isActive: false });
-    await fixture.create({
+    const other = await fixture.create({
       username: forced,
       passwordHash,
       mustChangePassword: true,
     });
+    userIds.push(id, other.id);
   });
 
   afterAll(async () => {
+    for (const userId of userIds) {
+      const sid = await redis.get(`auth:user-session:${userId}`);
+      await redis.del(`auth:user-session:${userId}`, `auth:session:${sid}`);
+    }
     await deleteKeys(redis, `auth:login:*:${net}.*`);
+    await deleteKeys(redis, `global:ip:${net}.*`);
     await fixture.cleanup();
     await app.close();
   });
@@ -79,16 +86,25 @@ describe('POST /auth/login (PostgreSQL)', () => {
 
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body.user).toStrictEqual({ id, username, mustChangePassword: false });
+    expect(body.user).toStrictEqual({
+      id,
+      username,
+      mustChangePassword: false,
+    });
     expect(body.tokenType).toBe('Bearer');
 
     // Valida o JWT só com a chave pública publicada pelo próprio app.
     const jwks = (
       await app.inject({ method: 'GET', url: '/.well-known/jwks.json' })
     ).json();
-    const { payload } = await jwtVerify(body.accessToken, createLocalJWKSet(jwks));
+    const { payload } = await jwtVerify(
+      body.accessToken,
+      createLocalJWKSet(jwks),
+    );
     expect(payload.sub).toBe(id);
-    expect(decodeJwt(body.accessToken)).not.toHaveProperty('mustChangePassword');
+    expect(decodeJwt(body.accessToken)).not.toHaveProperty(
+      'mustChangePassword',
+    );
   });
 
   it.each([
@@ -110,6 +126,61 @@ describe('POST /auth/login (PostgreSQL)', () => {
     expect(decodeJwt(res.json().accessToken)).not.toHaveProperty(
       'mustChangePassword',
     );
+  });
+
+  const post = (url: '/auth/refresh' | '/auth/logout', cookie: string) =>
+    app.inject({
+      method: 'POST',
+      url,
+      headers: { cookie },
+      remoteAddress: `${net}.3`,
+    });
+
+  const cookieOf = (res: { headers: Record<string, unknown> }) =>
+    (res.headers['set-cookie'] as string).split(';')[0];
+
+  /** Chaves e valores de todas as sessões no Redis. */
+  const dumpSessions = async () => {
+    const sid = await redis.get(`auth:user-session:${id}`);
+    const session = await redis.hgetall(`auth:session:${sid}`);
+    return JSON.stringify([await redis.keys('auth:*'), sid, session]);
+  };
+
+  it('ciclo completo de sessão, sem token em texto puro no Redis', async () => {
+    const issued: string[] = [];
+    const expectNoPlainToken = async () => {
+      const dump = await dumpSessions();
+      for (const cookie of issued) {
+        const [, family, secret] = cookie.split('=')[1].split('.');
+        expect(dump).not.toContain(family);
+        expect(dump).not.toContain(secret);
+      }
+    };
+    const signIn = async () => {
+      const res = await login(username, password, `${net}.3`);
+      expect(res.statusCode).toBe(200);
+      issued.push(cookieOf(res));
+      return issued.at(-1)!;
+    };
+
+    const first = await signIn();
+    await expectNoPlainToken();
+
+    const renewed = await post('/auth/refresh', first);
+    expect(renewed.statusCode).toBe(200);
+    expect(renewed.json().user.id).toBe(id);
+    issued.push(cookieOf(renewed));
+    await expectNoPlainToken();
+
+    await fixture.setActive(id, false);
+    expect((await post('/auth/refresh', issued.at(-1)!)).statusCode).toBe(401);
+    expect(await redis.get(`auth:user-session:${id}`)).toBeNull();
+    await fixture.setActive(id, true);
+
+    const second = await signIn();
+    expect((await post('/auth/logout', second)).statusCode).toBe(204);
+    expect((await post('/auth/refresh', second)).statusCode).toBe(401);
+    expect(await redis.get(`auth:user-session:${id}`)).toBeNull();
   });
 
   it('429 após esgotar as tentativas da conta', async () => {

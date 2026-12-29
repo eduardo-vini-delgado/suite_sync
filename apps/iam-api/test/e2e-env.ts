@@ -26,6 +26,11 @@ export function setE2eEnv(overrides: Record<string, string> = {}) {
     RATE_LIMIT_GLOBAL_WINDOW_SEC: '60',
     RATE_LIMIT_STRICT_IP_WINDOW_SEC: '60',
     RATE_LIMIT_STRICT_ACCOUNT_WINDOW_SEC: '900',
+    REFRESH_TOKEN_TTL_SEC: '604800',
+    REFRESH_REUSE_GRACE_SEC: '10',
+    REFRESH_COOKIE_NAME: 'suite_sync_rt',
+    REFRESH_COOKIE_SAMESITE: 'strict',
+    COOKIE_SECURE: 'true',
     ...overrides,
   });
 }
