@@ -9,6 +9,8 @@ import {
   generateRefreshToken,
 } from '../src/modules/auth/helpers/refresh-token.js';
 import { PasswordService } from '../src/modules/auth/services/password.service.js';
+import { TokenService } from '../src/modules/auth/services/token.service.js';
+import { BranchesRepository } from '../src/modules/branches/branches.repository.js';
 import { UsersRepository } from '../src/modules/users/users.repository.js';
 import { REDIS } from '../src/shared/redis/redis.module.js';
 import { setE2eEnv } from './e2e-env.js';
@@ -41,6 +43,10 @@ describe.each([
     findByUsername: vi.fn(),
     findById: vi.fn(),
   };
+  const branches = {
+    listActiveByUserId: vi.fn(),
+    findActiveByUserAndBranch: vi.fn(),
+  };
   const cookie = `suite_sync_rt=${formatRefreshToken(generateRefreshToken())}`;
 
   beforeAll(async () => {
@@ -49,7 +55,9 @@ describe.each([
     const { AppModule } = await import('../src/app.module.js');
     const builder = Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(UsersRepository)
-      .useValue(repository);
+      .useValue(repository)
+      .overrideProvider(BranchesRepository)
+      .useValue(branches);
     if (redis) builder.overrideProvider(REDIS).useValue(redis());
     const moduleRef = await builder.compile();
 
@@ -87,6 +95,25 @@ describe.each([
       expect(repository.findByUsername).not.toHaveBeenCalled();
     },
   );
+
+  it('select-branch com pre-auth válido: 503 sem consultar o banco', async () => {
+    const { preAuthToken } = await app
+      .get(TokenService)
+      .issuePreAuthToken('id-1');
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/auth/select-branch',
+      headers: { authorization: `Bearer ${preAuthToken}` },
+      payload: { branchId: '6f9b2c1e-8a3d-4f6b-9c2a-1d4e5f6a7b8c' },
+    });
+
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toStrictEqual(UNAVAILABLE);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(repository.findById).not.toHaveBeenCalled();
+    expect(branches.findActiveByUserAndBranch).not.toHaveBeenCalled();
+  });
 
   it.each(['/auth/refresh', '/auth/logout'])(
     '%s com cookie válido: 503 sem limpar o cookie',

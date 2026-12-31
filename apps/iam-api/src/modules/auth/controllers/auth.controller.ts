@@ -18,6 +18,10 @@ import {
   type RefreshResult,
 } from '../services/auth.service.js';
 import { type LoginDto, loginSchema } from '../dto/login.dto.js';
+import {
+  type SelectBranchDto,
+  selectBranchSchema,
+} from '../dto/select-branch.dto.js';
 import { loginIdentifier } from '../helpers/login-identifier.js';
 import {
   clearRefreshCookie,
@@ -28,6 +32,10 @@ import {
 
 interface CookieRequest {
   headers: { cookie?: string };
+}
+
+interface AuthorizationRequest {
+  headers: { authorization?: string };
 }
 
 interface CookieReply {
@@ -62,12 +70,27 @@ export class AuthController {
       resetOnSuccess: true,
     },
   ])
-  async login(
-    @Body(new ZodValidationPipe(loginSchema)) dto: LoginDto,
+  async login(@Body(new ZodValidationPipe(loginSchema)) dto: LoginDto) {
+    const body = await this.auth.login(dto);
+
+    return { message: 'Selecione a filial para continuar', ...body };
+  }
+
+  // Sem @RateLimit: vale o tier GLOBAL, já que o token é assinado.
+  @Post('select-branch')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Header('Pragma', 'no-cache')
+  async selectBranch(
+    @Req() request: AuthorizationRequest,
+    @Body(new ZodValidationPipe(selectBranchSchema)) dto: SelectBranchDto,
     @Res({ passthrough: true }) reply: CookieReply,
   ) {
     // O refresh token é separado antes de montar o corpo: só vai no cookie.
-    const { refresh, ...body } = await this.auth.login(dto);
+    const { refresh, ...body } = await this.auth.selectBranch(
+      request.headers.authorization,
+      dto.branchId,
+    );
     this.setRefreshCookie(reply, refresh);
 
     return { message: 'Login realizado com sucesso', ...body };

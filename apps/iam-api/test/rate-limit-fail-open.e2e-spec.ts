@@ -5,6 +5,7 @@ import {
 import { Test } from '@nestjs/testing';
 import { fastifyOptions } from '../src/config/fastify.options.js';
 import { SessionService } from '../src/modules/auth/services/session.service.js';
+import { BranchesRepository } from '../src/modules/branches/branches.repository.js';
 import { UsersRepository } from '../src/modules/users/users.repository.js';
 import { REDIS } from '../src/shared/redis/redis.module.js';
 import { setE2eEnv } from './e2e-env.js';
@@ -32,6 +33,8 @@ describe.each([
     const builder = Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(UsersRepository)
       .useValue({ findByUsername: vi.fn().mockResolvedValue(null) })
+      .overrideProvider(BranchesRepository)
+      .useValue({})
       // A sessão é fail-closed: aqui só interessa o rate limit.
       .overrideProvider(SessionService)
       .useValue(new FakeSessionService());

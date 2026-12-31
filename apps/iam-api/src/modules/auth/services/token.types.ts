@@ -8,7 +8,24 @@ export interface AccessTokenClaims {
   username: string;
   /** Sessão no Redis: fixo do login ao fim da sessão. */
   sid: string;
-  // Próxima etapa: tenantId/branchId (multi-tenancy)
+  /** Filial escolhida no login: fixa durante a sessão. */
+  branchId: string;
+}
+
+/** Prova a senha entre o login e a seleção de filial. Não dá acesso a nada. */
+export interface PreAuthClaims {
+  sub: string;
+  iss: string;
+  aud: string;
+  iat: number;
+  exp: number;
+  jti: string;
+}
+
+export interface PreAuthTokenResult {
+  preAuthToken: string;
+  tokenType: 'Bearer';
+  expiresIn: number;
 }
 
 export interface AccessTokenResult {

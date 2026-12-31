@@ -16,17 +16,21 @@ const SESSION_PREFIX = 'auth:session:';
 const INDEX_PREFIX = 'auth:user-session:';
 const PROBE_KEY = 'auth:probe';
 
+const PRE_AUTH_PREFIX = 'auth:pre-auth:';
+
 const sessionKey = (sid: string) => `${SESSION_PREFIX}${sid}`;
 const indexKey = (userId: string) => `${INDEX_PREFIX}${userId}`;
 
 // Os scripts de criar e revogar montam um nome de chave dentro do Lua: funciona
 // em Redis de um nó, não em Redis Cluster.
 
-// Cria a sessão e derruba a anterior do mesmo usuário.
+// Consome o pre-auth, cria a sessão e derruba a anterior do mesmo usuário.
 const CREATE_SCRIPT = `
+-- Pre-auth já usado: não toca na sessão existente.
+if not redis.call('SET', KEYS[3], '1', 'NX', 'EX', ARGV[8]) then return 0 end
 local old = redis.call('GET', KEYS[1])
 if old then redis.call('DEL', ARGV[6] .. old) end
-redis.call('HSET', KEYS[2], 'userId', ARGV[2], 'familyHash', ARGV[3], 'tokenHash', ARGV[4])
+redis.call('HSET', KEYS[2], 'userId', ARGV[2], 'branchId', ARGV[7], 'familyHash', ARGV[3], 'tokenHash', ARGV[4])
 redis.call('EXPIRE', KEYS[2], ARGV[5])
 redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[5])
 return 1
@@ -87,32 +91,48 @@ export class SessionService {
     await this.run(() => this.redis.set(PROBE_KEY, '1', 'PX', 1000));
   }
 
-  async create(session: NewSession, ttlSec: number): Promise<void> {
-    const { sid, userId, familyHash, tokenHash } = session;
+  /** `false`, sem alterar nada, se o pre-auth token já foi consumido. */
+  async create(
+    session: NewSession,
+    ttlSec: number,
+    preAuth: { jti: string; ttlSec: number },
+  ): Promise<boolean> {
+    const { sid, userId, branchId, familyHash, tokenHash } = session;
 
-    await this.run(() =>
+    const created = await this.run(() =>
       this.redis.eval(
         CREATE_SCRIPT,
-        2,
+        3,
         indexKey(userId),
         sessionKey(sid),
+        `${PRE_AUTH_PREFIX}${preAuth.jti}`,
         sid,
         userId,
         familyHash,
         tokenHash,
         ttlSec,
         SESSION_PREFIX,
+        branchId,
+        preAuth.ttlSec,
       ),
     );
+
+    return created === 1;
   }
 
-  /** Só leitura: `null` se a sessão não existe ou o `family` não confere. */
-  async findUserId(sid: string, familyHash: string): Promise<string | null> {
-    const [userId, stored] = await this.run(() =>
-      this.redis.hmget(sessionKey(sid), 'userId', 'familyHash'),
+  /**
+   * Só leitura: `null` se a sessão não existe ou o `family` não confere.
+   * `branchId` é `null` em sessões criadas antes da seleção de filial.
+   */
+  async findSession(
+    sid: string,
+    familyHash: string,
+  ): Promise<{ userId: string; branchId: string | null } | null> {
+    const [userId, branchId, stored] = await this.run(() =>
+      this.redis.hmget(sessionKey(sid), 'userId', 'branchId', 'familyHash'),
     );
 
-    return stored === familyHash ? userId : null;
+    return userId && stored === familyHash ? { userId, branchId } : null;
   }
 
   async rotate(input: RotateSession, graceSec: number): Promise<RotateResult> {

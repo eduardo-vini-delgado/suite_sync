@@ -6,11 +6,14 @@ import type { Env } from '../../../config/env.schema.js';
 import type {
   AccessTokenClaims,
   AccessTokenResult,
+  PreAuthClaims,
+  PreAuthTokenResult,
   PublicJwk,
 } from './token.types.js';
 
 const ALG = 'EdDSA';
 const TYP = 'at+jwt';
+const PRE_AUTH_TYP = 'pre-auth+jwt';
 
 @Injectable()
 export class TokenService implements OnModuleInit {
@@ -20,6 +23,8 @@ export class TokenService implements OnModuleInit {
   private issuer!: string;
   private audience!: string;
   private ttl!: number;
+  private preAuthAudience!: string;
+  private preAuthTtl!: number;
   private kid!: string;
 
   constructor(private readonly config: ConfigService<Env, true>) {}
@@ -28,6 +33,9 @@ export class TokenService implements OnModuleInit {
     this.issuer = this.config.get('JWT_ISSUER', { infer: true });
     this.audience = this.config.get('JWT_AUDIENCE', { infer: true });
     this.ttl = this.config.get('JWT_ACCESS_TTL_SEC', { infer: true });
+    // `aud` próprio: um consumidor que não confira o `typ` ainda recusa o pre-auth.
+    this.preAuthAudience = `${this.audience}:pre-auth`;
+    this.preAuthTtl = this.config.get('JWT_PRE_AUTH_TTL_SEC', { infer: true });
     this.kid = this.config.get('JWT_KEY_ID', { infer: true });
 
     // O PEM fica só em variável local: não é guardado em campo da classe.
@@ -51,11 +59,42 @@ export class TokenService implements OnModuleInit {
     this.verifyKey = await importJWK(this.publicJwk, ALG);
   }
 
+  async issuePreAuthToken(userId: string): Promise<PreAuthTokenResult> {
+    const preAuthToken = await new SignJWT()
+      .setProtectedHeader({ alg: ALG, kid: this.kid, typ: PRE_AUTH_TYP })
+      .setSubject(userId)
+      .setIssuer(this.issuer)
+      .setAudience(this.preAuthAudience)
+      .setIssuedAt()
+      .setExpirationTime(`${this.preAuthTtl}s`)
+      .setJti(randomUUID())
+      .sign(this.signingKey);
+
+    return { preAuthToken, tokenType: 'Bearer', expiresIn: this.preAuthTtl };
+  }
+
+  async verifyPreAuthToken(token: string): Promise<PreAuthClaims> {
+    const { payload } = await jwtVerify(token, this.verifyKey, {
+      issuer: this.issuer,
+      audience: this.preAuthAudience,
+      algorithms: [ALG],
+      typ: PRE_AUTH_TYP,
+      requiredClaims: ['sub', 'iss', 'aud', 'iat', 'exp', 'jti'],
+    });
+
+    return payload as unknown as PreAuthClaims;
+  }
+
   async issueAccessToken(
     user: { id: string; username: string },
     sid: string,
+    branchId: string,
   ): Promise<AccessTokenResult> {
-    const accessToken = await new SignJWT({ username: user.username, sid })
+    const accessToken = await new SignJWT({
+      username: user.username,
+      sid,
+      branchId,
+    })
       .setProtectedHeader({ alg: ALG, kid: this.kid, typ: TYP })
       .setSubject(user.id)
       .setIssuer(this.issuer)
@@ -74,7 +113,17 @@ export class TokenService implements OnModuleInit {
       audience: this.audience,
       algorithms: [ALG],
       typ: TYP,
-      requiredClaims: ['sub', 'iss', 'aud', 'iat', 'exp', 'jti', 'username', 'sid'],
+      requiredClaims: [
+        'sub',
+        'iss',
+        'aud',
+        'iat',
+        'exp',
+        'jti',
+        'username',
+        'sid',
+        'branchId',
+      ],
     });
 
     return payload as unknown as AccessTokenClaims;

@@ -44,6 +44,8 @@ export const envSchema = z
       JWT_ISSUER: z.string().min(1).default('suite-sync-iam'),
       JWT_AUDIENCE: z.string().min(1).default('suite-sync-api'),
       JWT_ACCESS_TTL_SEC: z.coerce.number().int().positive().max(3600).default(900),
+      // Token entre o login e a seleção de filial: não dura mais que um access token padrão.
+      JWT_PRE_AUTH_TTL_SEC: z.coerce.number().int().positive().max(900).default(300),
       JWT_KEY_ID: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
       JWT_PRIVATE_KEY: jwtPrivateKeySchema,
       RATE_LIMIT_GLOBAL_MAX: positiveInt(120),

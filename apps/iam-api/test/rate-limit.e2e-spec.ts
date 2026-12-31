@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import { fastifyOptions } from '../src/config/fastify.options.js';
 import { PasswordService } from '../src/modules/auth/services/password.service.js';
 import { SessionService } from '../src/modules/auth/services/session.service.js';
+import { BranchesRepository } from '../src/modules/branches/branches.repository.js';
 import { UsersRepository } from '../src/modules/users/users.repository.js';
 import { REDIS } from '../src/shared/redis/redis.module.js';
 import { setE2eEnv } from './e2e-env.js';
@@ -46,6 +47,10 @@ describe('Rate limit (e2e, sem Redis)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(UsersRepository)
       .useValue(repository)
+      .overrideProvider(BranchesRepository)
+      .useValue({
+        listActiveByUserId: async () => [{ id: 'branch-1', name: 'Matriz' }],
+      })
       .overrideProvider(SessionService)
       .useValue(new FakeSessionService())
       .overrideProvider(REDIS)

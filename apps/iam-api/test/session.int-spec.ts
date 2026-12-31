@@ -18,15 +18,25 @@ describe('SessionService (Redis)', () => {
   const sessionKey = (sid: string) => `auth:session:${sid}`;
   const indexKey = (userId: string) => `auth:user-session:${userId}`;
 
+  const markerKey = (jti: string) => `auth:pre-auth:${jti}`;
+
+  /** Um pre-auth novo, com o marcador registrado para a limpeza. */
+  const preAuth = () => {
+    const jti = randomUUID();
+    keys.add(markerKey(jti));
+    return { jti, ttlSec: 30 };
+  };
+
   const open = async (userId: string = randomUUID()) => {
     const session: NewSession = {
       sid: randomUUID(),
       userId,
+      branchId: randomUUID(),
       familyHash: randomUUID(),
       tokenHash: 'h0',
     };
     keys.add(sessionKey(session.sid)).add(indexKey(userId));
-    await service.create(session, TTL);
+    await expect(service.create(session, TTL, preAuth())).resolves.toBe(true);
     return session;
   };
 
@@ -72,6 +82,7 @@ describe('SessionService (Redis)', () => {
 
     expect(await redis.hgetall(sessionKey(session.sid))).toStrictEqual({
       userId: session.userId,
+      branchId: session.branchId,
       familyHash: session.familyHash,
       tokenHash: 'h0',
     });
@@ -92,15 +103,63 @@ describe('SessionService (Redis)', () => {
     expect(await exists(second)).toStrictEqual([1, 1]);
   });
 
-  it('findUserId exige o family correto', async () => {
+  it('o mesmo jti não cria outra sessão nem toca na existente', async () => {
+    const userId = randomUUID();
+    const used = preAuth();
+    const first = await open(userId);
+    const second = { ...first, sid: randomUUID(), tokenHash: 'outro' };
+    const third = { ...first, sid: randomUUID() };
+    keys.add(sessionKey(second.sid)).add(sessionKey(third.sid));
+    await expect(service.create(second, TTL, used)).resolves.toBe(true);
+    const before = await redis.hgetall(sessionKey(second.sid));
+
+    await expect(service.create(third, TTL, used)).resolves.toBe(false);
+
+    expect(await redis.get(indexKey(userId))).toBe(second.sid);
+    expect(await redis.hgetall(sessionKey(second.sid))).toStrictEqual(before);
+    expect(await redis.exists(sessionKey(third.sid))).toBe(0);
+    const ttl = await redis.ttl(markerKey(used.jti));
+    expect(ttl).toBeGreaterThan(used.ttlSec - 3);
+    expect(ttl).toBeLessThanOrEqual(used.ttlSec);
+  });
+
+  it('10 criações em paralelo com o mesmo jti: exatamente uma', async () => {
+    const userId = randomUUID();
+    const used = preAuth();
+
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => {
+        const sid = randomUUID();
+        keys.add(sessionKey(sid)).add(indexKey(userId));
+        return service.create(
+          {
+            sid,
+            userId,
+            branchId: randomUUID(),
+            familyHash: 'f',
+            tokenHash: 'h0',
+          },
+          TTL,
+          used,
+        );
+      }),
+    );
+
+    expect(results.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('findSession exige o family correto', async () => {
     const session = await open();
 
     await expect(
-      service.findUserId(session.sid, session.familyHash),
-    ).resolves.toBe(session.userId);
-    await expect(service.findUserId(session.sid, 'outro')).resolves.toBeNull();
+      service.findSession(session.sid, session.familyHash),
+    ).resolves.toStrictEqual({
+      userId: session.userId,
+      branchId: session.branchId,
+    });
+    await expect(service.findSession(session.sid, 'outro')).resolves.toBeNull();
     await expect(
-      service.findUserId(randomUUID(), session.familyHash),
+      service.findSession(randomUUID(), session.familyHash),
     ).resolves.toBeNull();
   });
 
@@ -118,6 +177,9 @@ describe('SessionService (Redis)', () => {
     expect(
       await redis.hmget(sessionKey(session.sid), 'tokenHash', 'prevHash'),
     ).toStrictEqual(['h1', 'h0']);
+    expect(await redis.hget(sessionKey(session.sid), 'branchId')).toBe(
+      session.branchId,
+    );
   });
 
   it('token anterior dentro da janela: grace, sem alterar', async () => {

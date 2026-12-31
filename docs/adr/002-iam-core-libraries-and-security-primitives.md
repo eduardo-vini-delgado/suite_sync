@@ -6,7 +6,7 @@
 
 ## Context
 
-Following ADR-001, `apps/iam-api` is the first domain-isolated service in the monorepo, starting with the `Login` process. Because `iam-api` is the security boundary for a multi-tenant hotel network and must scale cleanly as downstream services (`booking-api`, `sales-api`, `people-api`) are introduced, its foundational libraries must prioritize:
+Following ADR-001, `apps/iam-api` is the first domain-isolated service in the monorepo, starting with the `Login` process. Because `iam-api` is the security boundary for a single-tenant hotel network with multiple branches (scoped by `branch_id`) and must scale cleanly as downstream services (`booking-api`, `sales-api`, `people-api`) are introduced, its foundational libraries must prioritize:
 
 - Low runtime overhead and high concurrency compatibility with Fastify.
 - Strong end-to-end TypeScript type safety across monorepo boundaries.

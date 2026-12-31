@@ -79,6 +79,7 @@ describe('envSchema (JWT)', () => {
       JWT_ISSUER: 'suite-sync-iam',
       JWT_AUDIENCE: 'suite-sync-api',
       JWT_ACCESS_TTL_SEC: 900,
+      JWT_PRE_AUTH_TTL_SEC: 300,
     });
   });
 
@@ -120,6 +121,19 @@ describe('envSchema (JWT)', () => {
     expect(
       validateEnv({ ...base, JWT_ACCESS_TTL_SEC: '3600' }).JWT_ACCESS_TTL_SEC,
     ).toBe(3600);
+  });
+
+  it.each(['0', '-1', '901'])('rejeita TTL do pre-auth %s', (ttl) => {
+    expect(messageOf({ ...base, JWT_PRE_AUTH_TTL_SEC: ttl })).toContain(
+      'JWT_PRE_AUTH_TTL_SEC',
+    );
+  });
+
+  it('aceita o TTL do pre-auth no teto', () => {
+    expect(
+      validateEnv({ ...base, JWT_PRE_AUTH_TTL_SEC: '900' })
+        .JWT_PRE_AUTH_TTL_SEC,
+    ).toBe(900);
   });
 
   it('nunca inclui o valor da chave na mensagem', () => {

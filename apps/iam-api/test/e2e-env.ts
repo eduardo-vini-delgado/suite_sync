@@ -17,6 +17,7 @@ export function setE2eEnv(overrides: Record<string, string> = {}) {
     JWT_ISSUER: 'suite-sync-iam',
     JWT_AUDIENCE: 'suite-sync-api',
     JWT_ACCESS_TTL_SEC: '900',
+    JWT_PRE_AUTH_TTL_SEC: '300',
     JWT_KEY_ID: 'test-key',
     JWT_PRIVATE_KEY: generatedPrivateKey(),
     RATE_LIMIT_GLOBAL_MAX: '1000',

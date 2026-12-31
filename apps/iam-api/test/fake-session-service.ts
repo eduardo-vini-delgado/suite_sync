@@ -11,6 +11,7 @@ import type {
 
 interface StoredSession {
   userId: string;
+  branchId: string;
   familyHash: string;
   tokenHash: string;
   prevHash?: string;
@@ -22,10 +23,12 @@ type PublicMethods = { [K in keyof SessionService]: SessionService[K] };
 export class FakeSessionService implements PublicMethods {
   private readonly sessions = new Map<string, StoredSession>();
   private readonly active = new Map<string, string>();
+  private readonly consumed = new Set<string>();
 
   clear(): void {
     this.sessions.clear();
     this.active.clear();
+    this.consumed.clear();
   }
 
   /** Encerra a janela de tolerância das rotações já feitas. */
@@ -36,18 +39,28 @@ export class FakeSessionService implements PublicMethods {
   async assertWritable(): Promise<void> {}
 
   async create(
-    { sid, userId, familyHash, tokenHash }: NewSession,
+    { sid, userId, branchId, familyHash, tokenHash }: NewSession,
     _ttlSec: number,
-  ): Promise<void> {
+    preAuth: { jti: string; ttlSec: number },
+  ): Promise<boolean> {
+    if (this.consumed.has(preAuth.jti)) return false;
+    this.consumed.add(preAuth.jti);
+
     const old = this.active.get(userId);
     if (old) this.sessions.delete(old);
-    this.sessions.set(sid, { userId, familyHash, tokenHash });
+    this.sessions.set(sid, { userId, branchId, familyHash, tokenHash });
     this.active.set(userId, sid);
+    return true;
   }
 
-  async findUserId(sid: string, familyHash: string): Promise<string | null> {
+  async findSession(
+    sid: string,
+    familyHash: string,
+  ): Promise<{ userId: string; branchId: string | null } | null> {
     const session = this.sessions.get(sid);
-    return session?.familyHash === familyHash ? session.userId : null;
+    return session?.familyHash === familyHash
+      ? { userId: session.userId, branchId: session.branchId }
+      : null;
   }
 
   async rotate(input: RotateSession, graceSec: number): Promise<RotateResult> {

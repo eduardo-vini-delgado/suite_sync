@@ -21,6 +21,7 @@ const values: Record<string, unknown> = {
   JWT_ISSUER: 'iss-test',
   JWT_AUDIENCE: 'aud-test',
   JWT_ACCESS_TTL_SEC: TTL,
+  JWT_PRE_AUTH_TTL_SEC: 300,
   JWT_KEY_ID: 'kid-test',
   JWT_PRIVATE_KEY: Buffer.from(pemOf(pair.privateKey)).toString('base64'),
 };
@@ -41,7 +42,11 @@ describe('TokenService', () => {
     key: typeof other.privateKey,
     header: Record<string, unknown>,
     claims: { iss?: string; aud?: string } = {},
-    payload: Record<string, string> = { username: 'MARIA', sid: 'sid-1' },
+    payload: Record<string, string> = {
+      username: 'MARIA',
+      sid: 'sid-1',
+      branchId: 'branch-1',
+    },
   ) =>
     new SignJWT(payload)
       .setProtectedHeader({ alg: 'EdDSA', kid: 'kid-test', typ: 'at+jwt', ...header })
@@ -54,7 +59,7 @@ describe('TokenService', () => {
       .sign(key);
 
   it('assina com cabeçalho EdDSA, kid e typ at+jwt', async () => {
-    const { accessToken, tokenType, expiresIn } = await tokens.issueAccessToken(user, 'sid-1');
+    const { accessToken, tokenType, expiresIn } = await tokens.issueAccessToken(user, 'sid-1', 'branch-1');
 
     expect(accessToken.split('.')).toHaveLength(3);
     expect(decodeProtectedHeader(accessToken)).toEqual({
@@ -67,7 +72,7 @@ describe('TokenService', () => {
   });
 
   it('é verificável só com o JWKS público', async () => {
-    const { accessToken } = await tokens.issueAccessToken(user, 'sid-1');
+    const { accessToken } = await tokens.issueAccessToken(user, 'sid-1', 'branch-1');
     const jwks = createLocalJWKSet(tokens.getJwks());
 
     const { payload } = await jwtVerify(accessToken, jwks, {
@@ -78,7 +83,7 @@ describe('TokenService', () => {
   });
 
   it('traz as claims esperadas e nenhuma indevida', async () => {
-    const { accessToken } = await tokens.issueAccessToken(user, 'sid-1');
+    const { accessToken } = await tokens.issueAccessToken(user, 'sid-1', 'branch-1');
     const claims = decodeJwt(accessToken);
 
     expect(claims).toMatchObject({
@@ -87,26 +92,27 @@ describe('TokenService', () => {
       aud: 'aud-test',
       username: 'MARIA',
       sid: 'sid-1',
+      branchId: 'branch-1',
     });
     expect(claims.jti).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
     expect(typeof claims.iat).toBe('number');
     expect(claims.exp! - claims.iat!).toBe(TTL);
-    for (const key of ['mustChangePassword', 'tenantId', 'branchId']) {
+    for (const key of ['mustChangePassword', 'tenantId']) {
       expect(claims).not.toHaveProperty(key);
     }
   });
 
   it('gera jti diferente a cada token', async () => {
-    const a = decodeJwt((await tokens.issueAccessToken(user, 'sid-1')).accessToken);
-    const b = decodeJwt((await tokens.issueAccessToken(user, 'sid-1')).accessToken);
+    const a = decodeJwt((await tokens.issueAccessToken(user, 'sid-1', 'branch-1')).accessToken);
+    const b = decodeJwt((await tokens.issueAccessToken(user, 'sid-1', 'branch-1')).accessToken);
     expect(a.jti).not.toBe(b.jti);
   });
 
   it('expira após o TTL', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    const { accessToken } = await tokens.issueAccessToken(user, 'sid-1');
+    const { accessToken } = await tokens.issueAccessToken(user, 'sid-1', 'branch-1');
 
     vi.advanceTimersByTime((TTL - 1) * 1000);
     await expect(tokens.verifyAccessToken(accessToken)).resolves.toMatchObject({
@@ -143,15 +149,75 @@ describe('TokenService', () => {
     ).rejects.toThrow();
   });
 
-  it('exige a claim sid', async () => {
+  it.each(['sid', 'branchId'])('exige a claim %s', async (claim) => {
+    const payload: Record<string, string> = {
+      username: 'MARIA',
+      sid: 'sid-1',
+      branchId: 'branch-1',
+    };
+    delete payload[claim];
+
     await expect(
-      tokens.verifyAccessToken(await sign(pair.privateKey, {})),
-    ).resolves.toMatchObject({ sid: 'sid-1' });
-    await expect(
-      tokens.verifyAccessToken(
-        await sign(pair.privateKey, {}, {}, { username: 'MARIA' }),
-      ),
-    ).rejects.toMatchObject({ claim: 'sid' });
+      tokens.verifyAccessToken(await sign(pair.privateKey, {}, {}, payload)),
+    ).rejects.toMatchObject({ claim });
+  });
+
+  describe('pre-auth', () => {
+    const preAuth = { typ: 'pre-auth+jwt' };
+    const audience = { aud: 'aud-test:pre-auth' };
+
+    it('assina com typ e aud próprios, sem sid nem branchId', async () => {
+      const { preAuthToken, tokenType, expiresIn } =
+        await tokens.issuePreAuthToken('user-1');
+      const claims = decodeJwt(preAuthToken);
+
+      expect(decodeProtectedHeader(preAuthToken)).toEqual({
+        alg: 'EdDSA',
+        kid: 'kid-test',
+        typ: 'pre-auth+jwt',
+      });
+      expect(Object.keys(claims).sort()).toEqual(
+        ['aud', 'exp', 'iat', 'iss', 'jti', 'sub'],
+      );
+      expect(claims).toMatchObject({
+        sub: 'user-1',
+        iss: 'iss-test',
+        aud: 'aud-test:pre-auth',
+      });
+      expect(claims.exp! - claims.iat!).toBe(300);
+      expect(tokenType).toBe('Bearer');
+      expect(expiresIn).toBe(300);
+      await expect(
+        tokens.verifyPreAuthToken(preAuthToken),
+      ).resolves.toMatchObject({ sub: 'user-1', jti: claims.jti });
+    });
+
+    it('um token nunca vale no lugar do outro', async () => {
+      const { preAuthToken } = await tokens.issuePreAuthToken('user-1');
+      const { accessToken } = await tokens.issueAccessToken(user, 'sid-1', 'branch-1');
+
+      await expect(tokens.verifyAccessToken(preAuthToken)).rejects.toThrow();
+      await expect(tokens.verifyPreAuthToken(accessToken)).rejects.toThrow();
+    });
+
+    // Com todas as claims presentes, para só o typ ou o aud reprovar.
+    it('confere o typ e o aud isoladamente nos dois verify', async () => {
+      await expect(
+        tokens.verifyPreAuthToken(await sign(pair.privateKey, preAuth, audience)),
+      ).resolves.toMatchObject({ sub: 'user-1' });
+      await expect(
+        tokens.verifyPreAuthToken(await sign(pair.privateKey, {}, audience)),
+      ).rejects.toMatchObject({ claim: 'typ' });
+      await expect(
+        tokens.verifyPreAuthToken(await sign(pair.privateKey, preAuth)),
+      ).rejects.toMatchObject({ claim: 'aud' });
+      await expect(
+        tokens.verifyAccessToken(await sign(pair.privateKey, preAuth)),
+      ).rejects.toMatchObject({ claim: 'typ' });
+      await expect(
+        tokens.verifyAccessToken(await sign(pair.privateKey, {}, audience)),
+      ).rejects.toMatchObject({ claim: 'aud' });
+    });
   });
 
   it('publica uma chave pública sem d', () => {

@@ -15,6 +15,20 @@
       "when": 1797704216435,
       "tag": "0001_use_upper_username_index",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798590793015,
+      "tag": "0002_create_branches_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798591332312,
+      "tag": "0003_alter_branches_defaults",
+      "breakpoints": true
     }
   ]
 }
