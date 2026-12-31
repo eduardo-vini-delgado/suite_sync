@@ -2,11 +2,11 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
-- **Context:** Distributed Hotel ERP Ecosystem (Multi-tenant, High Availability)
+- **Context:** Distributed Hotel ERP Ecosystem (Single-tenant with multiple branches, High Availability)
 
 ## Context
 
-The system must support a multi-tenant hotel network with strict fault isolation, high availability, and asymmetric traffic patterns. Critical operational flows (authentication, room availability, reservations, and check-in/check-out) cannot be degraded or taken down by failures or traffic spikes in secondary or public-facing domains (such as public sales portals, HR/workforce management, or BI).
+The system must support a single-tenant hotel network with multiple branches (scoped by `branch_id`), with strict fault isolation, high availability, and asymmetric traffic patterns. Critical operational flows (authentication, room availability, reservations, and check-in/check-out) cannot be degraded or taken down by failures or traffic spikes in secondary or public-facing domains (such as public sales portals, HR/workforce management, or BI).
 
 At the same time, the ecosystem is developed incrementally by a single engineer over a multi-year horizon, requiring strong TypeScript contract safety, atomic changes across shared schemas, and high HTTP throughput under concurrent load.
 

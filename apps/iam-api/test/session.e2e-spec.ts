@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import { decodeJwt } from 'jose';
 import { PasswordService } from '../src/modules/auth/services/password.service.js';
 import { SessionService } from '../src/modules/auth/services/session.service.js';
+import { BranchesRepository } from '../src/modules/branches/branches.repository.js';
 import { UsersRepository } from '../src/modules/users/users.repository.js';
 import { REDIS } from '../src/shared/redis/redis.module.js';
 import { setE2eEnv } from './e2e-env.js';
@@ -19,6 +20,7 @@ const SET_COOKIE = new RegExp(
 );
 const CLEARED = `suite_sync_rt=; Max-Age=0; ${ATTRIBUTES}`;
 const INVALID = { message: 'Sessão inválida ou expirada' };
+const MATRIZ = { id: '6f9b2c1e-8a3d-4f6b-9c2a-1d4e5f6a7b8c', name: 'Matriz' };
 
 describe('Sessão: login, refresh e logout (e2e, sem banco)', () => {
   let app: NestFastifyApplication;
@@ -27,6 +29,10 @@ describe('Sessão: login, refresh e logout (e2e, sem banco)', () => {
     findByEmail: vi.fn(),
     findByUsername: vi.fn(),
     findById: vi.fn(),
+  };
+  const branches = {
+    listActiveByUserId: vi.fn(),
+    findActiveByUserAndBranch: vi.fn(),
   };
   let passwordHash: string;
 
@@ -37,6 +43,8 @@ describe('Sessão: login, refresh e logout (e2e, sem banco)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(UsersRepository)
       .useValue(repository)
+      .overrideProvider(BranchesRepository)
+      .useValue(branches)
       .overrideProvider(SessionService)
       .useValue(sessions)
       .overrideProvider(REDIS)
@@ -67,6 +75,8 @@ describe('Sessão: login, refresh e logout (e2e, sem banco)', () => {
     };
     repository.findByUsername.mockReset().mockResolvedValue(user);
     repository.findById.mockReset().mockResolvedValue(user);
+    branches.listActiveByUserId.mockReset().mockResolvedValue([MATRIZ]);
+    branches.findActiveByUserAndBranch.mockReset().mockResolvedValue(MATRIZ);
   });
 
   const cookieOf = (res: { headers: Record<string, unknown> }) => {
@@ -75,11 +85,24 @@ describe('Sessão: login, refresh e logout (e2e, sem banco)', () => {
     return header.split(';')[0];
   };
 
-  const login = async () => {
+  const validatePassword = async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/auth/login',
       payload: { identifier: 'maria', password: PASSWORD },
+    });
+    expect(res.statusCode).toBe(200);
+    return res;
+  };
+
+  /** As duas etapas: senha e filial. */
+  const login = async () => {
+    const { preAuthToken } = (await validatePassword()).json();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/auth/select-branch',
+      headers: { authorization: `Bearer ${preAuthToken}` },
+      payload: { branchId: MATRIZ.id },
     });
     expect(res.statusCode).toBe(200);
     return res;
@@ -112,6 +135,7 @@ describe('Sessão: login, refresh e logout (e2e, sem banco)', () => {
 
     expect(Object.keys(res.json()).sort()).toEqual([
       'accessToken',
+      'branch',
       'expiresIn',
       'message',
       'tokenType',
@@ -123,7 +147,7 @@ describe('Sessão: login, refresh e logout (e2e, sem banco)', () => {
     expect(decodeJwt(res.json().accessToken).sid).toBe(token.split('.')[0]);
   });
 
-  it('refresh troca o cookie e mantém o sid', async () => {
+  it('refresh troca o cookie e mantém o sid e o branchId', async () => {
     const first = await login();
     const cookie = cookieOf(first);
 
@@ -137,8 +161,10 @@ describe('Sessão: login, refresh e logout (e2e, sem banco)', () => {
       tokenType: 'Bearer',
       expiresIn: 900,
       user: { id: 'id-1', username: 'MARIA', mustChangePassword: false },
+      branch: MATRIZ,
     });
     expect(cookieOf(res)).not.toBe(cookie);
+    expect(decodeJwt(res.json().accessToken).branchId).toBe(MATRIZ.id);
     expect(decodeJwt(res.json().accessToken).sid).toBe(
       decodeJwt(first.json().accessToken).sid,
     );
@@ -169,6 +195,24 @@ describe('Sessão: login, refresh e logout (e2e, sem banco)', () => {
     repository.findById.mockResolvedValue({ id: 'id-1', isActive: false });
 
     await expectRejected(cookie);
+  });
+
+  it('filial desativada: 401 com limpeza, e a sessão não volta', async () => {
+    const cookie = cookieOf(await login());
+    branches.findActiveByUserAndBranch.mockResolvedValue(null);
+
+    await expectRejected(cookie);
+
+    branches.findActiveByUserAndBranch.mockResolvedValue(MATRIZ);
+    await expectRejected(cookie);
+  });
+
+  it('só validar a senha de novo não derruba a sessão atual', async () => {
+    const cookie = cookieOf(await login());
+
+    await validatePassword();
+
+    expect((await refresh(cookie)).statusCode).toBe(200);
   });
 
   it('um segundo login invalida o refresh do primeiro', async () => {

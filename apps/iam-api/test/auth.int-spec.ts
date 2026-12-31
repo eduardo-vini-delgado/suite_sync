@@ -15,15 +15,17 @@ import {
   DRIZZLE,
 } from '../src/shared/database/database.module.js';
 import { REDIS } from '../src/shared/redis/redis.module.js';
+import { branchesFixture } from './branches-fixture.js';
 import { deleteKeys, waitForRedis } from './redis-helpers.js';
 import { usersFixture } from './users-fixture.js';
 
-describe('POST /auth/login (PostgreSQL)', () => {
+describe('Login com seleção de filial (PostgreSQL e Redis)', () => {
   const suffix = randomBytes(6).toString('hex');
   const username = `INT_AUTH_${suffix.toUpperCase()}`;
   const email = `int.auth.${suffix}@example.com`;
   const inactive = `INT_OFF_${suffix.toUpperCase()}`;
   const forced = `INT_MCP_${suffix.toUpperCase()}`;
+  const unlinked = `INT_NOB_${suffix.toUpperCase()}`;
   const password = randomBytes(16).toString('hex');
 
   // IPs próprios por execução, para não herdar contadores de execuções anteriores.
@@ -32,8 +34,11 @@ describe('POST /auth/login (PostgreSQL)', () => {
   let app: NestFastifyApplication;
   let redis: Redis;
   let id: string;
+  let branch: { id: string; name: string };
   const userIds: string[] = [];
   const fixture = usersFixture(() => app.get<Database>(DRIZZLE));
+  const branches = branchesFixture(() => app.get<Database>(DRIZZLE));
+  const preAuthIds: string[] = [];
 
   const login = (identifier: string, secret: string, ip = `${net}.1`) =>
     app.inject({
@@ -42,6 +47,17 @@ describe('POST /auth/login (PostgreSQL)', () => {
       payload: { identifier, password: secret },
       remoteAddress: ip,
     });
+
+  const selectBranch = (preAuthToken: string, ip = `${net}.1`) => {
+    preAuthIds.push(decodeJwt(preAuthToken).jti!);
+    return app.inject({
+      method: 'POST',
+      url: '/auth/select-branch',
+      headers: { authorization: `Bearer ${preAuthToken}` },
+      payload: { branchId: branch.id },
+      remoteAddress: ip,
+    });
+  };
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -64,7 +80,13 @@ describe('POST /auth/login (PostgreSQL)', () => {
       passwordHash,
       mustChangePassword: true,
     });
+    await fixture.create({ username: unlinked, passwordHash });
     userIds.push(id, other.id);
+
+    const created = await branches.create(`Matriz ${suffix}`);
+    branch = { id: created.id, name: created.name };
+    await branches.link(id, branch.id);
+    await branches.link(other.id, branch.id);
   });
 
   afterAll(async () => {
@@ -72,8 +94,10 @@ describe('POST /auth/login (PostgreSQL)', () => {
       const sid = await redis.get(`auth:user-session:${userId}`);
       await redis.del(`auth:user-session:${userId}`, `auth:session:${sid}`);
     }
+    for (const jti of preAuthIds) await redis.del(`auth:pre-auth:${jti}`);
     await deleteKeys(redis, `auth:login:*:${net}.*`);
     await deleteKeys(redis, `global:ip:${net}.*`);
+    await branches.cleanup();
     await fixture.cleanup();
     await app.close();
   });
@@ -92,19 +116,28 @@ describe('POST /auth/login (PostgreSQL)', () => {
       mustChangePassword: false,
     });
     expect(body.tokenType).toBe('Bearer');
+    expect(body.branches).toStrictEqual([branch]);
+    expect(res.headers['set-cookie']).toBeUndefined();
+
+    const selected = await selectBranch(body.preAuthToken);
+    expect(selected.statusCode).toBe(200);
+    expect(selected.json().branch).toStrictEqual(branch);
+    const { accessToken } = selected.json();
 
     // Valida o JWT só com a chave pública publicada pelo próprio app.
     const jwks = (
       await app.inject({ method: 'GET', url: '/.well-known/jwks.json' })
     ).json();
-    const { payload } = await jwtVerify(
-      body.accessToken,
-      createLocalJWKSet(jwks),
-    );
-    expect(payload.sub).toBe(id);
-    expect(decodeJwt(body.accessToken)).not.toHaveProperty(
-      'mustChangePassword',
-    );
+    const { payload } = await jwtVerify(accessToken, createLocalJWKSet(jwks));
+    expect(payload).toMatchObject({ sub: id, branchId: branch.id });
+    expect(payload).not.toHaveProperty('mustChangePassword');
+  });
+
+  it('403 sem filial ativa', async () => {
+    const res = await login(unlinked, password);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body).not.toContain('preAuthToken');
   });
 
   it.each([
@@ -123,7 +156,7 @@ describe('POST /auth/login (PostgreSQL)', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json().user.mustChangePassword).toBe(true);
-    expect(decodeJwt(res.json().accessToken)).not.toHaveProperty(
+    expect(decodeJwt(res.json().preAuthToken)).not.toHaveProperty(
       'mustChangePassword',
     );
   });
@@ -157,7 +190,9 @@ describe('POST /auth/login (PostgreSQL)', () => {
       }
     };
     const signIn = async () => {
-      const res = await login(username, password, `${net}.3`);
+      const validated = await login(username, password, `${net}.3`);
+      expect(validated.statusCode).toBe(200);
+      const res = await selectBranch(validated.json().preAuthToken, `${net}.3`);
       expect(res.statusCode).toBe(200);
       issued.push(cookieOf(res));
       return issued.at(-1)!;
@@ -169,6 +204,8 @@ describe('POST /auth/login (PostgreSQL)', () => {
     const renewed = await post('/auth/refresh', first);
     expect(renewed.statusCode).toBe(200);
     expect(renewed.json().user.id).toBe(id);
+    expect(renewed.json().branch).toStrictEqual(branch);
+    expect(decodeJwt(renewed.json().accessToken).branchId).toBe(branch.id);
     issued.push(cookieOf(renewed));
     await expectNoPlainToken();
 
@@ -176,6 +213,24 @@ describe('POST /auth/login (PostgreSQL)', () => {
     expect((await post('/auth/refresh', issued.at(-1)!)).statusCode).toBe(401);
     expect(await redis.get(`auth:user-session:${id}`)).toBeNull();
     await fixture.setActive(id, true);
+
+    // Perder o vínculo ou a filial encerra a sessão no refresh seguinte.
+    for (const setAccess of [
+      (active: boolean) => branches.setLinkActive(id, branch.id, active),
+      (active: boolean) => branches.setActive(branch.id, active),
+    ]) {
+      const cookie = await signIn();
+      const sid = cookie.split('=')[1].split('.')[0];
+      await setAccess(false);
+
+      const rejected = await post('/auth/refresh', cookie);
+
+      expect(rejected.statusCode).toBe(401);
+      expect(rejected.headers['set-cookie']).toContain('Max-Age=0');
+      expect(await redis.exists(`auth:session:${sid}`)).toBe(0);
+      expect(await redis.get(`auth:user-session:${id}`)).toBeNull();
+      await setAccess(true);
+    }
 
     const second = await signIn();
     expect((await post('/auth/logout', second)).statusCode).toBe(204);

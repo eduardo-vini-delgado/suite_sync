@@ -13,11 +13,11 @@ Passo a passo para subir o banco, aplicar as migrations, rodar a `iam-api` e abr
 | Arquivo | Variáveis |
 | --- | --- |
 | `.env` (raiz) | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `IAM_OWNER_PASSWORD`, `IAM_APP_PASSWORD`, `REDIS_PASSWORD`, `REDIS_PORT` |
-| `apps/iam-api/.env` | `NODE_ENV`, `PORT`, `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `REDIS_URL`, `JWT_KEY_ID`, `JWT_PRIVATE_KEY` (opcionais: `TRUST_PROXY`, `RATE_LIMIT_*`, `REFRESH_*`, `COOKIE_SECURE`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TTL_SEC`) |
+| `apps/iam-api/.env` | `NODE_ENV`, `PORT`, `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `REDIS_URL`, `JWT_KEY_ID`, `JWT_PRIVATE_KEY` (opcionais: `TRUST_PROXY`, `RATE_LIMIT_*`, `REFRESH_*`, `COOKIE_SECURE`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TTL_SEC`, `JWT_PRE_AUTH_TTL_SEC`) |
 
 Use como modelo o `.env.example` da raiz e o `apps/iam-api/.env.example`.
 
-`JWT_KEY_ID` e `JWT_PRIVATE_KEY` são obrigatórias: sem elas a API não sobe. O comando para gerar o par está no [README](../README.md#environment-variables) (rode no Git Bash). Os padrões das opcionais são `suite-sync-iam` (`JWT_ISSUER`), `suite-sync-api` (`JWT_AUDIENCE`) e `900` segundos (`JWT_ACCESS_TTL_SEC`, máximo `3600`).
+`JWT_KEY_ID` e `JWT_PRIVATE_KEY` são obrigatórias: sem elas a API não sobe. O comando para gerar o par está no [README](../README.md#environment-variables) (rode no Git Bash). Os padrões das opcionais são `suite-sync-iam` (`JWT_ISSUER`), `suite-sync-api` (`JWT_AUDIENCE`) e `900` segundos (`JWT_ACCESS_TTL_SEC`, máximo `3600`). `JWT_PRE_AUTH_TTL_SEC` (tempo para escolher a filial) vale `300` por padrão, máximo `900`.
 
 As senhas aparecem em dois lugares e precisam ser iguais:
 
@@ -79,13 +79,33 @@ Notas:
 - O Studio conecta como `iam_owner` (`DATABASE_MIGRATION_URL`). A API conecta como `iam_app` (`DATABASE_URL`).
 - Alguns navegadores (Brave, Safari) bloqueiam `local.drizzle.studio` por acessar localhost. Se a página não abrir, libere o acesso ou use outro navegador.
 
+## Filiais: carga manual
+
+Enquanto não há o consumidor que sincroniza `iam.branches`, um usuário sem filial recebe `403` no login. Crie a filial e o vínculo pelo Drizzle Studio ou pelo `psql` (troque `MARIA` pelo username):
+
+```sql
+WITH branch AS (
+  INSERT INTO iam.branches (id, name, is_active, created_at, created_by, updated_at, updated_by)
+  VALUES (gen_random_uuid(), 'Matriz', true,
+          now(), '00000000-0000-0000-0000-000000000000',
+          now(), '00000000-0000-0000-0000-000000000000')
+  RETURNING id
+)
+INSERT INTO iam.user_branches (user_id, branch_id, created_by, updated_by)
+SELECT u.id, branch.id, u.id, u.id
+FROM iam.users u, branch
+WHERE upper(u.username) = 'MARIA';
+```
+
+Para revogar o acesso, use `is_active = false`; não apague a linha.
+
 ## Redis: rate limiting e sessões
 
 ### Rate limiting
 
 | Tier | Padrão | Onde vale |
 | --- | --- | --- |
-| `GLOBAL` | 120 por 60 s, por IP | rotas sem `@RateLimit` (`/health` é isento) |
+| `GLOBAL` | 120 por 60 s, por IP | rotas sem `@RateLimit`, como `POST /auth/select-branch` (`/health` é isento) |
 | `STRICT_IP` | 20 por 60 s, por IP | `POST /auth/login` |
 | `STRICT_ACCOUNT` | 5 por 900 s, por IP + identificador | `POST /auth/login`; zera no `200` |
 
@@ -95,13 +115,14 @@ Cada tier tem `RATE_LIMIT_<TIER>_MAX` e `RATE_LIMIT_<TIER>_WINDOW_SEC`. Com o Re
 
 ### Sessões
 
-O `SessionService` é fail-closed: com o Redis fora, login, refresh e logout (com cookie) respondem `503`. O rate limit continua fail-open.
+O `SessionService` é fail-closed: com o Redis fora, login, select-branch, refresh e logout (com cookie) respondem `503`. O rate limit continua fail-open.
 
 | Chave | Conteúdo | TTL |
 | --- | --- | --- |
-| `auth:session:<sid>` | hash com `userId` e os hashes do refresh token | `REFRESH_TOKEN_TTL_SEC`, desde o login |
+| `auth:session:<sid>` | hash com `userId`, `branchId` e os hashes do refresh token | `REFRESH_TOKEN_TTL_SEC`, desde a escolha da filial |
 | `auth:user-session:<userId>` | `sid` ativo (uma sessão por usuário) | o mesmo |
-| `auth:probe` | teste de escrita feito no login | 1 s |
+| `auth:pre-auth:<jti>` | pre-auth token já usado | o que falta para o `exp` do token |
+| `auth:probe` | teste de escrita feito no login e no select-branch | 1 s |
 
 O Redis roda sem AOF: recriar o contêiner encerra as sessões.
 
@@ -117,11 +138,14 @@ O Redis roda sem AOF: recriar o contêiner encerra as sessões.
 
 A API local é HTTP, e um cookie `Secure` não é devolvido por HTTP. Defina `COOKIE_SECURE=false` em `apps/iam-api/.env` e reinicie a API.
 
-1. `POST http://localhost:3001/auth/login` com `{ "identifier": "...", "password": "..." }`. O cookie `suite_sync_rt` fica guardado (botão **Cookies** do Postman).
-2. `POST http://localhost:3001/auth/refresh`, sem corpo: responde `200` e troca o cookie.
-3. Para testar o reuso, copie o valor do cookie antes de um refresh, espere mais de 10 s e envie o valor antigo: `401`, e a sessão cai.
-4. `POST http://localhost:3001/auth/logout`: `204`.
-5. Faça login de novo, rode `docker compose stop redis` e repita: `503`. Depois, `docker compose start redis`.
+1. Com um usuário sem filial, `POST http://localhost:3001/auth/login` com `{ "identifier": "...", "password": "..." }`: `403`. Depois, faça a [carga manual](#filiais-carga-manual).
+2. Repita o login: `200` com `preAuthToken` e `branches`, sem cookie.
+3. `POST http://localhost:3001/auth/select-branch` com **Authorization → Bearer Token** = `preAuthToken` e corpo `{ "branchId": "..." }`: `200`, e o cookie `suite_sync_rt` fica guardado (botão **Cookies** do Postman). Repetir com o mesmo token dá `401`.
+4. `POST http://localhost:3001/auth/refresh`, sem corpo: responde `200` e troca o cookie.
+5. Para testar o reuso, copie o valor do cookie antes de um refresh, espere mais de 10 s e envie o valor antigo: `401`, e a sessão cai.
+6. Entre de novo (passos 2 e 3), coloque `is_active = false` no vínculo em `iam.user_branches` e faça refresh: `401`. Depois, reative o vínculo.
+7. Entre de novo e faça `POST http://localhost:3001/auth/logout`: `204`.
+8. Entre de novo, rode `docker compose stop redis` e repita o refresh: `503`. Depois, `docker compose start redis`.
 
 ### Inspeção
 

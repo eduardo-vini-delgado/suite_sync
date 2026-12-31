@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import { createLocalJWKSet, decodeJwt, jwtVerify } from 'jose';
 import { PasswordService } from '../src/modules/auth/services/password.service.js';
 import { SessionService } from '../src/modules/auth/services/session.service.js';
+import { BranchesRepository } from '../src/modules/branches/branches.repository.js';
 import { UsersRepository } from '../src/modules/users/users.repository.js';
 import { REDIS } from '../src/shared/redis/redis.module.js';
 import { setE2eEnv } from './e2e-env.js';
@@ -13,13 +14,22 @@ import { fakeRedis } from './fake-redis.js';
 import { FakeSessionService } from './fake-session-service.js';
 
 const PASSWORD = 'senha-correta';
-const SUCCESS = {
-  message: 'Login realizado com sucesso',
-  accessToken: expect.any(String),
-  tokenType: 'Bearer',
-  expiresIn: 900,
-  user: { id: 'id-1', username: 'MARIA', mustChangePassword: false },
+const MATRIZ = {
+  id: '6f9b2c1e-8a3d-4f6b-9c2a-1d4e5f6a7b8c',
+  name: 'Matriz',
 };
+const PRAIA = {
+  id: '0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e',
+  name: 'Praia',
+};
+const success = (branches: object[]) => ({
+  message: 'Selecione a filial para continuar',
+  preAuthToken: expect.any(String),
+  tokenType: 'Bearer',
+  expiresIn: 300,
+  user: { id: 'id-1', username: 'MARIA', mustChangePassword: false },
+  branches,
+});
 
 describe('POST /auth/login (e2e, sem banco)', () => {
   let app: NestFastifyApplication;
@@ -27,6 +37,7 @@ describe('POST /auth/login (e2e, sem banco)', () => {
     findByEmail: vi.fn(),
     findByUsername: vi.fn(),
   };
+  const branches = { listActiveByUserId: vi.fn() };
   let passwordHash: string;
 
   const user = (isActive = true) => ({
@@ -52,6 +63,8 @@ describe('POST /auth/login (e2e, sem banco)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(UsersRepository)
       .useValue(repository)
+      .overrideProvider(BranchesRepository)
+      .useValue(branches)
       .overrideProvider(SessionService)
       .useValue(new FakeSessionService())
       .overrideProvider(REDIS)
@@ -75,15 +88,22 @@ describe('POST /auth/login (e2e, sem banco)', () => {
     vi.resetAllMocks();
     repository.findByEmail.mockResolvedValue(null);
     repository.findByUsername.mockResolvedValue(null);
+    branches.listActiveByUserId.mockResolvedValue([MATRIZ]);
   });
 
-  it('200 por username', async () => {
+  it.each([
+    ['uma filial', [MATRIZ]],
+    ['duas filiais', [MATRIZ, PRAIA]],
+  ])('200 por username, com %s e sem sessão', async (_case, found) => {
     repository.findByUsername.mockResolvedValue(user());
+    branches.listActiveByUserId.mockResolvedValue(found);
 
     const res = await login({ identifier: ' maria ', password: PASSWORD });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toStrictEqual(SUCCESS);
+    expect(res.json()).toStrictEqual(success(found));
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(res.body).not.toContain('accessToken');
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.headers.pragma).toBe('no-cache');
     expect(repository.findByUsername).toHaveBeenCalledWith('MARIA');
@@ -98,27 +118,41 @@ describe('POST /auth/login (e2e, sem banco)', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toStrictEqual(SUCCESS);
+    expect(res.json()).toStrictEqual(success([MATRIZ]));
     expect(repository.findByEmail).toHaveBeenCalledWith('maria@hotel.com');
   });
 
-  it('emite token verificável pelo JWKS servido via HTTP', async () => {
+  it('403 sem filial ativa, sem token', async () => {
+    repository.findByUsername.mockResolvedValue(user());
+    branches.listActiveByUserId.mockResolvedValue([]);
+
+    const res = await login({ identifier: 'maria', password: PASSWORD });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toStrictEqual({
+      message: 'Usuário sem filial ativa. Procure o administrador.',
+    });
+    expect(res.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('o pre-auth tem aud próprio e é recusado como access token', async () => {
     repository.findByUsername.mockResolvedValue(user());
 
-    const { accessToken, user: body } = (
+    const { preAuthToken, user: body } = (
       await login({ identifier: 'maria', password: PASSWORD })
     ).json();
     const jwks = (
       await app.inject({ method: 'GET', url: '/.well-known/jwks.json' })
     ).json();
 
-    const { payload } = await jwtVerify(accessToken, createLocalJWKSet(jwks), {
-      issuer: 'suite-sync-iam',
-      audience: 'suite-sync-api',
-    });
-    expect(payload).toMatchObject({ sub: body.id, username: 'MARIA' });
-    expect(body.mustChangePassword).toBe(false);
-    expect(decodeJwt(accessToken)).not.toHaveProperty('mustChangePassword');
+    const keys = createLocalJWKSet(jwks);
+    await expect(
+      jwtVerify(preAuthToken, keys, { audience: 'suite-sync-api' }),
+    ).rejects.toMatchObject({ claim: 'aud' });
+    await expect(
+      jwtVerify(preAuthToken, keys, { audience: 'suite-sync-api:pre-auth' }),
+    ).resolves.toMatchObject({ payload: { sub: body.id } });
+    expect(decodeJwt(preAuthToken)).not.toHaveProperty('branchId');
   });
 
   it.each([

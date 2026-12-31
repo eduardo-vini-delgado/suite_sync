@@ -3,12 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import type { Env } from '../../config/env.schema.js';
+import * as branchesSchema from '../../modules/branches/branches.schema.js';
 import * as usersSchema from '../../modules/users/users.schema.js';
 
 export const PG_POOL = Symbol('PG_POOL');
 export const DRIZZLE = Symbol('DRIZZLE');
 
-export const schema = { ...usersSchema };
+export const schema = { ...usersSchema, ...branchesSchema };
 export type Database = NodePgDatabase<typeof schema>;
 
 @Global()
