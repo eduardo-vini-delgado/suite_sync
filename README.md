@@ -9,12 +9,14 @@ A single-tenant hotel ERP for multiple branches, built as a set of domain-isolat
 | [ADR-001](docs/adr/001-domain-isolated-apis-nestjs-fastify.md) | Domain-isolated APIs in a monorepo, with NestJS on Fastify |
 | [ADR-002](docs/adr/002-iam-core-libraries-and-security-primitives.md) | Core libraries and security primitives for `iam-api` |
 | [ADR-003](docs/adr/003-feature-scoped-layered-architecture.md) | Feature-scoped layered architecture inside each service |
+| [ADR-004](docs/adr/004-frontend-spa-feature-scoped-architecture.md) | Single SPA for the frontend, organized by feature |
 | [RFC-001](docs/rfc/001-iam-login-plan.md) | Incremental implementation plan for the IAM login process |
 
 ## Current Status
 
 - **Monorepo:** `pnpm` workspaces + `Turborepo`
 - **Service:** `apps/iam-api` (NestJS + Fastify + Drizzle ORM + Zod + Argon2id + `nestjs-pino`)
+- **Frontend:** `apps/web` (Vite + React + TypeScript). Scaffold only, no screens yet. `pnpm dev` in `apps/web` serves it on `http://localhost:5173` and forwards `/auth/*` to `iam-api`.
 - **Database:** PostgreSQL 16 with an isolated `iam` schema and separate roles:
   - `iam_owner` for migrations (and Drizzle Studio)
   - `iam_app` for runtime
