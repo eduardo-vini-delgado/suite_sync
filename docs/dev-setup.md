@@ -49,7 +49,7 @@ Os dados ficam no volume do Docker e sobrevivem a reinícios. Não precisa migra
 
 ```powershell
 # Na raiz: sobe o Postgres e todas as apps (docker compose + turbo run dev)
-pnpm start:all    # iam-api em http://localhost:3001
+pnpm start:all    # iam-api em http://localhost:3001 e web em http://localhost:5173
 
 # Opcional, em outro terminal, em apps/iam-api: Drizzle Studio
 pnpm db:studio    # https://local.drizzle.studio
